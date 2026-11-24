@@ -133,6 +133,7 @@ void LowerThird::set(const json& j) {
   if (j.contains("position")) c_.right = j["position"].get<std::string>() == "right";
   if (j.contains("graphic")) c_.graphic = j["graphic"].get<std::string>();
   if (j.contains("mode")) c_.mode = j["mode"].get<std::string>() == "fullscreen" ? "fullscreen" : "strap";
+  if (j.contains("input")) input_ = std::clamp(j["input"].get<int>(), 0, kSlots);
   dirty_ = true;
 }
 
@@ -141,7 +142,7 @@ json LowerThird::get() {
   return {{"line1", c_.line1}, {"line2", c_.line2}, {"accent", toHex(c_.accent)}, {"bg", toHex(c_.bg)},
           {"text", toHex(c_.text)}, {"bgAlpha", c_.bgAlpha}, {"marginX", c_.marginX},
           {"marginBottom", c_.marginBottom}, {"position", c_.right ? "right" : "left"},
-          {"graphic", c_.graphic}, {"mode", c_.mode}};
+          {"graphic", c_.graphic}, {"mode", c_.mode}, {"input", input_.load()}};
 }
 
 bool LowerThird::loadPng(const std::string& name, Frame& out) {

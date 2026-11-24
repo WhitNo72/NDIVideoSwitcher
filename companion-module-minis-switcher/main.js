@@ -240,6 +240,19 @@ class SwitcherInstance extends InstanceBase {
 				options: [mixOpt, { type: 'number', id: 'ms', label: 'Delay (ms)', default: 0, min: 0, max: 500 }],
 				callback: async (a) => this.call(`mix/${a.options.mix}/audio`, { delayMs: a.options.ms }),
 			},
+			lt_source: {
+				name: 'Lower third source (video input or built-in)',
+				options: [
+					{
+						type: 'dropdown',
+						id: 'input',
+						label: 'Source',
+						default: 0,
+						choices: [{ id: 0, label: 'Built-in (text strap / PNG)' }, ...INPUTS.map((id) => ({ id, label: `Input ${id}` }))],
+					},
+				],
+				callback: async (a) => this.call('lt', { input: Number(a.options.input) }),
+			},
 			lt_graphic: {
 				name: 'Set lower third graphic (PNG) / mode',
 				options: [

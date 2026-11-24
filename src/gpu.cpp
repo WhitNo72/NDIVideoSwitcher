@@ -19,7 +19,7 @@ cbuffer CB : register(b0) {
   float4 lDst;
   float progress; float ftb; float keyLevel; float ltAlpha;
   int trans; int type; int hasA; int hasB;
-  int hasKey; int hasLt; int keyAlpha; int pad;
+  int hasKey; int hasLt; int keyAlpha; int ltKeyed;
 };
 Texture2D tA : register(t0);
 Texture2D tB : register(t1);
@@ -61,7 +61,8 @@ float4 ps(VO i) : SV_Target {
   }
   if (hasLt) {
     float4 l = fetch(tL, i.uv, lDst, float4(0, 0, 1, 1));
-    c = lerp(c, l.rgb, l.a * ltAlpha);
+    float la = inRect(i.uv, lDst) ? (ltKeyed ? l.a : 1.0) : 0.0;
+    c = lerp(c, l.rgb, la * ltAlpha);
   }
   c *= (1.0 - ftb);
   return float4(c, 1.0);
@@ -72,7 +73,7 @@ struct CB {
   float aDst[4], aSrc[4], bDst[4], bSrc[4], kDst[4], kSrc[4], lDst[4];
   float progress, ftb, keyLevel, ltAlpha;
   int trans, type, hasA, hasB;
-  int hasKey, hasLt, keyAlpha, pad;
+  int hasKey, hasLt, keyAlpha, ltKeyed;
 };
 static_assert(sizeof(CB) % 16 == 0, "constant buffer must be 16-byte aligned");
 
@@ -232,10 +233,21 @@ struct Gpu::Impl {
       bind(k, 2, c.kDst, c.kSrc, c.hasKey);
       c.keyAlpha = (c.hasKey && p.key.f && p.key.f->alpha) ? 1 : 0;
     }
-    if (p.lt && p.ltAlpha > 0.001f && ensure(lt, p.lt->w, p.lt->h, p.ltVer, p.lt->px.data())) {
-      c.hasLt = 1;
-      std::memcpy(c.lDst, p.ltRect, sizeof(c.lDst));
-      srv[3] = lt.srv.Get();
+    if (p.ltAlpha > 0.001f) {
+      if (p.ltSrc.f && p.ltSrc.slot >= 1 && p.ltSrc.slot <= kSlots) {  // lower third supplied by a video input
+        Tex& t = in[p.ltSrc.slot - 1];
+        if (ensure(t, p.ltSrc.f->w, p.ltSrc.f->h, p.ltSrc.f->id, p.ltSrc.f->px.data())) {
+          c.hasLt = 1;
+          c.lDst[0] = 0; c.lDst[1] = 0; c.lDst[2] = 1; c.lDst[3] = 1;
+          c.ltKeyed = p.ltSrc.f->alpha ? 1 : 0;  // no alpha: the picture is shown opaque
+          srv[3] = t.srv.Get();
+        }
+      } else if (p.lt && ensure(lt, p.lt->w, p.lt->h, p.ltVer, p.lt->px.data())) {
+        c.hasLt = 1;
+        std::memcpy(c.lDst, p.ltRect, sizeof(c.lDst));
+        c.ltKeyed = 1;
+        srv[3] = lt.srv.Get();
+      }
     }
     c.progress = p.progress;
     c.ftb = p.ftb;

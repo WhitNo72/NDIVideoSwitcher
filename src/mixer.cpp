@@ -162,7 +162,13 @@ void Switcher::mixLoop(int m) {
       gp.key.slot = dskIn;
       gp.keyLevel = dskL;
     }
-    if (ltL > 0.001f) {
+    const int ltIn = lt_.inputSlot();
+    if (ltL > 0.001f && ltIn > 0) {  // a video input is the lower third
+      gp.ltSrc.f = inputFrame(ltIn);
+      gp.ltSrc.slot = ltIn;
+      gp.ltSrc.fit = 2;
+      gp.ltAlpha = std::min(ltL, 1.f);
+    } else if (ltL > 0.001f) {
       LTOverlay ov = lt_.snapshot();
       if (ov.bmp) {
         float x0 = 0, y0 = 0, x1 = (float)W, y1 = (float)H;
@@ -237,6 +243,7 @@ void Switcher::mixLoop(int m) {
             if (input == pgm) rg = std::max(rg, eP);
             if (act && input == pvw) rg = std::max(rg, eV);
             if (input == dskIn) rg = std::max(rg, dskL);
+            if (ltIn > 0 && input == ltIn) rg = std::max(rg, std::min(ltL, 1.f));
         }
         const float a0l = lastSl[i], a0r = lastSr[i], r0 = lastRg[i];
         const bool silentNow = (sl == 0.f && sr == 0.f) || rg == 0.f;

@@ -71,13 +71,14 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
   <section id="settings" class="hide">
     <div class="panel" style="margin-bottom:16px">
       <h2>NDI inputs</h2>
-      <div class="sub">Assign a discovered NDI source to each slot. Scaling decides how a source that is not 16:9 fills the frame. Settings are saved automatically. A source with alpha (shown as ALPHA) can be used as a downstream key.</div>
+      <div class="sub">Assign a discovered NDI source to each slot. Scaling decides how a source that is not 16:9 fills the frame. Settings are saved automatically. A source with alpha (shown as ALPHA) can be used as a downstream key or as the lower third.</div>
       <table><thead><tr><th>#</th><th>Preview</th><th>Label</th><th>NDI source</th><th>Scaling</th><th>Signal</th></tr></thead><tbody id="slots"></tbody></table>
     </div>
     <div class="panel">
       <h2>Lower third</h2>
-      <div class="sub">One graphic, keyed on either or both mixes with the LT buttons. Use the built-in text strap or a PNG with transparency (authored for a 1920-wide canvas).</div>
+      <div class="sub">One lower third, shown or hidden on each mix independently. Use the built-in text strap, a PNG with transparency (authored for a 1920-wide canvas), or a video input. A video input is laid over the whole frame and fades in and out; it is keyed if it carries alpha, otherwise it is shown opaque. The text and PNG settings below apply to the built-in source.</div>
       <div class="grid2">
+        <label>Source</label><select id="lsrc"></select>
         <label>Graphic</label><select id="lgfx"><option value="">(built-in text strap)</option></select>
         <label>PNG upload</label><input type="file" id="lup" accept="image/png">
         <label>PNG mode</label><select id="lmode"><option value="strap">Strap (slides in)</option><option value="fullscreen">Full screen (fades)</option></select>
@@ -92,13 +93,13 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
         <label>Bottom margin (px)</label><input type="number" id="lmb" min="0" max="600">
       </div>
       <div class="row"><button class="btn auto" id="lapply">Apply</button>
-        <button class="btn" id="lt1">LT on Mix 1</button><button class="btn" id="lt2">LT on Mix 2</button></div>
+        <button class="btn" id="lt1">Show on Mix 1</button><button class="btn" id="lt2">Show on Mix 2</button></div>
     </div>
   </section>
   <section id="audio" class="hide">
     <div class="panel">
       <h2>Audio mixer</h2>
-      <div class="sub">Each input has a fader, balance, mute, channel select and lip-sync delay, plus a route per mix: <b>afv</b> follows video (program, the preview during transitions, and the key source while the key is up), <b>on</b> is always mixed in, <b>off</b> never. Input meters are pre-fader; mix meters are after the master fader and limiter. Double-click a balance slider to centre it.</div>
+      <div class="sub">Each input has a fader, balance, mute, channel select and lip-sync delay, plus a route per mix: <b>afv</b> follows video (program, the preview during transitions, the key source while the key is up, and the lower-third input while it is shown), <b>on</b> is always mixed in, <b>off</b> never. Input meters are pre-fader; mix meters are after the master fader and limiter. Double-click a balance slider to centre it.</div>
       <div class="console" id="console"></div>
       <div class="row"><span class="lbl">Buffer</span>
         <select id="alat"><option value="60">60 ms</option><option value="100">100 ms</option><option value="150">150 ms</option><option value="250">250 ms</option><option value="400">400 ms</option></select>
@@ -125,7 +126,7 @@ for(const m of [1,2]){
     <button class="btn cut" id="m${m}cut">CUT</button><button class="btn auto" id="m${m}auto">AUTO</button>
     <select id="m${m}type"><option value="mix">Mix</option><option value="wipe">Wipe</option></select>
     <input type="number" id="m${m}dur" min="100" max="10000" step="100" style="width:80px"> ms
-    <button class="btn" id="m${m}ftb">FTB</button><button class="btn" id="m${m}lt">LT</button>
+    <button class="btn" id="m${m}ftb">FTB</button><button class="btn" id="m${m}lt">LT: HIDDEN</button>
   </div>
   <div class="row"><span class="lbl">Audio</span><input type="range" id="m${m}vol" min="0" max="1.5" step="0.05" style="width:150px">
     <button class="btn" id="m${m}mute">MUTE</button>
@@ -174,6 +175,7 @@ function render(s){
       });
     $(`#m${m}ftb`).classList.toggle('lit',mx.ftb);
     $(`#m${m}lt`).classList.toggle('ltlit',mx.lt);
+    $(`#m${m}lt`).textContent=mx.lt?'LT: SHOWN':'LT: HIDDEN';
     $(`#m${m}mute`).classList.toggle('lit',mx.mute);
     $(`#m${m}dsk`).classList.toggle('ltlit',mx.dsk.on);
     $(`#m${m}auto`).textContent=mx.transition.active?'…':'AUTO';
@@ -183,9 +185,9 @@ function render(s){
     if(document.activeElement!==$(`#m${m}vol`))$(`#m${m}vol`).value=mx.volume;
     fillDsk(m,s);
   }
-  const key=JSON.stringify(s.sources)+JSON.stringify(s.inputs.map(i=>[i.label,i.source,i.fit,i.gain]));
+  const key=JSON.stringify(s.sources)+JSON.stringify(s.inputs.map(i=>[i.label,i.source,i.fit,i.alpha]))+JSON.stringify(s.lt);
   if(key!==srcKey&&!$('#settings').contains(document.activeElement)){srcKey=key;buildSlots();fillLt();}
-  $('#lt1').classList.toggle('ltlit',s.mixes[0].lt);$('#lt2').classList.toggle('ltlit',s.mixes[1].lt);
+  for(const mx of s.mixes){const b=$('#lt'+mx.id);b.classList.toggle('ltlit',mx.lt);b.textContent=(mx.lt?'Hide on Mix ':'Show on Mix ')+mx.id;}
   renderAudio(s);
 }
 
@@ -199,9 +201,7 @@ function buildSlots(){
       <td><select data-k="source">${opts.map(o=>`<option value="${esc(o)}"${o===inp.source?' selected':''}>${esc(o)||'(none)'}</option>`).join('')}</select></td>
       <td><select data-k="fit">${['fit','fill','stretch'].map(f=>`<option value="${f}"${f===inp.fit?' selected':''}>${f}</option>`).join('')}</select></td>
       <td>${inp.connected?`${inp.w}x${inp.h}${inp.alpha?' ALPHA':''}`:'—'}</td>`;
-    tr.querySelectorAll('[data-k]').forEach(el=>el.onchange=()=>{
-      const v=el.dataset.k==='gain'?+el.value:el.value;
-      api('input/'+inp.slot,{[el.dataset.k]:v}).then(render);});
+    tr.querySelectorAll('[data-k]').forEach(el=>el.onchange=()=>api('input/'+inp.slot,{[el.dataset.k]:el.value}).then(render));
     tb.appendChild(tr);
   }
 }
@@ -209,7 +209,8 @@ function fillLt(){
   const l=S.lt;$('#l1').value=l.line1;$('#l2').value=l.line2;$('#lacc').value=l.accent.toLowerCase();
   $('#lbg').value=l.bg.toLowerCase();$('#ltx').value=l.text.toLowerCase();$('#lal').value=l.bgAlpha;
   $('#lpos').value=l.position;$('#lmx').value=l.marginX;$('#lmb').value=l.marginBottom;
-  $('#lmode').value=l.mode;$('#lgfx').value=l.graphic;
+  $('#lsrc').innerHTML='<option value="0">Built-in (text strap / PNG)</option>'+S.inputs.map(i=>`<option value="${i.slot}">Input ${i.slot}: ${esc(i.label)}${i.alpha?' (alpha)':''}</option>`).join('');
+  $('#lsrc').value=l.input;$('#lmode').value=l.mode;$('#lgfx').value=l.graphic;
 }
 async function loadGraphics(){
   const list=await api('graphics'), sel=$('#lgfx'), cur=S?S.lt.graphic:sel.value;
@@ -223,7 +224,7 @@ $('#lup').onchange=async e=>{
 };
 $('#lapply').onclick=()=>api('lt',{line1:$('#l1').value,line2:$('#l2').value,accent:$('#lacc').value,bg:$('#lbg').value,
   text:$('#ltx').value,bgAlpha:+$('#lal').value,position:$('#lpos').value,marginX:+$('#lmx').value,marginBottom:+$('#lmb').value,
-  graphic:$('#lgfx').value,mode:$('#lmode').value}).then(render);
+  graphic:$('#lgfx').value,mode:$('#lmode').value,input:+$('#lsrc').value}).then(render);
 $('#lt1').onclick=()=>api('mix/1/lt',{}).then(render);
 $('#lt2').onclick=()=>api('mix/2/lt',{}).then(render);
 

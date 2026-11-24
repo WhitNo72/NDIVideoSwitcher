@@ -5,6 +5,7 @@
     "bg": "#101820",
     "bgAlpha": 0.8500000238418579,
     "graphic": "",
+    "input": 2,
     "line1": "Name Surname",
     "line2": "Title / Location",
     "marginBottom": 90,
@@ -40,7 +41,7 @@
         "afv",
         "afv"
       ],
-      "source": ""
+      "source": "YOGA-7 (Intel Arc Graphics 1)"
     },
     {
       "chan": "auto",
@@ -54,7 +55,7 @@
         "afv",
         "afv"
       ],
-      "source": ""
+      "source": "YOGA-7 (Integrated Camera)"
     },
     {
       "chan": "auto",

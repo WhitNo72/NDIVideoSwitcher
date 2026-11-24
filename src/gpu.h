@@ -18,6 +18,7 @@ struct GpuParams {
   float progress = 0;
   float keyLevel = 0;  // 0..1
   FramePtr lt;         // lower-third bitmap (straight-alpha BGRA)
+  GpuSource ltSrc;     // OR: a video input used as the lower third (full frame, keyed if it has alpha)
   uint64_t ltVer = 0;
   float ltRect[4] = {0, 0, 0, 0};  // destination in output UV space: x0,y0,x1,y1
   float ltAlpha = 0;
