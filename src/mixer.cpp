@@ -1,0 +1,556 @@
+#include "mixer.h"
+
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "stb_image_write.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+
+using json = nlohmann::json;
+
+static float approach(float v, float target, float step) {
+  if (v < target) return std::min(target, v + step);
+  return std::max(target, v - step);
+}
+
+static int applyTri(bool cur, int v) {  // returns the new state as 0/1
+  if (v == -1) return cur ? 0 : 1;
+  if (v == 0 || v == 1) return v;
+  return cur ? 1 : 0;  // -2: unchanged
+}
+
+static const char* kFitNames[] = {"fit", "fill", "stretch"};
+static const char* kRouteNames[] = {"afv", "on", "off"};
+static int routeFromName(const std::string& n) { return n == "on" ? 1 : n == "off" ? 2 : 0; }
+static const char* kChanNames[] = {"auto", "1", "2", "3-4", "5-6", "7-8"};
+static int chanFromName(const std::string& n) {
+  for (int i = 0; i < 6; i++)
+    if (n == kChanNames[i]) return i;
+  return 0;
+}
+
+// ----------------------------------------------------------------- Switcher
+Switcher::Switcher(const SwitcherConfig& cfg)
+    : cfg_(cfg), lt_(cfg.fmt, cfg.fontPath, cfg.fontBoldPath, cfg.graphicsDir), gpu_(cfg.fmt) {
+  for (int i = 0; i < kSlots; i++) {
+    slots_[i].label = "Input " + std::to_string(i + 1);
+    for (auto& r : slots_[i].route) r = 0;
+    inPeakL[i] = 0.f;
+    inPeakR[i] = 0.f;
+  }
+  load();
+}
+
+Switcher::~Switcher() {
+  running_ = false;
+  decklink_.clear();  // stop the card callbacks first
+  for (auto& m : mixes_) m.tcv.notify_all();
+  for (auto& m : mixes_)
+    if (m.th.joinable()) m.th.join();
+}
+
+void Switcher::start() {
+  finder_ = std::make_unique<NdiFinder>();
+  for (int i = 0; i < kSlots; i++) slots_[i].rx.connect(slots_[i].source);
+  for (int m = 0; m < kMixes; m++)
+    mixes_[m].sender = std::make_unique<NdiSender>(cfg_.ndiPrefix + " MIX " + std::to_string(m + 1), cfg_.fmt);
+  running_ = true;
+  for (int m = 0; m < kMixes; m++) mixes_[m].th = std::thread([this, m] { mixLoop(m); });
+  for (int m = 0; m < kMixes; m++) {
+    if (cfg_.decklink[m] < 0) continue;
+    auto d = std::make_unique<DeckLinkOutput>(
+        cfg_.decklink[m], cfg_.fmt, [this, m] { return mixOutput(m); }, mixes_[m].audio,
+        [this, m] { signalTick(m); });
+    if (d->ok()) mixes_[m].cardDriven = true;  // this mix now runs on the card's clock
+    decklink_.push_back(std::move(d));
+  }
+}
+
+void Switcher::signalTick(int m) {
+  {
+    std::lock_guard<std::mutex> l(mixes_[m].tm);
+    mixes_[m].ticks++;
+  }
+  mixes_[m].tcv.notify_one();
+}
+
+FramePtr Switcher::inputFrame(int input) {
+  if (input < 1 || input > kSlots) return nullptr;
+  return slots_[input - 1].rx.latest();
+}
+
+FramePtr Switcher::mixOutput(int m0) {
+  if (m0 < 0 || m0 >= kMixes) return nullptr;
+  std::lock_guard<std::mutex> l(mixes_[m0].om);
+  return mixes_[m0].out;
+}
+
+void Switcher::mixLoop(int m) {
+  Mix& mx = mixes_[m];
+  const int W = cfg_.fmt.w, H = cfg_.fmt.h;
+  const size_t bytes = (size_t)W * H * 4;
+  const auto interval = std::chrono::microseconds(1000000LL * cfg_.fmt.fpsD / cfg_.fmt.fpsN);
+  auto next = Clock::now(), last = next;
+  uint64_t tickNo = 0;
+  std::vector<float> L, R, tl, tr;
+  DelayLine delay;
+  Limiter lim;
+  float lastSl[kSlots] = {}, lastSr[kSlots] = {}, lastRg[kSlots] = {}, lastMaster = 1.f;
+
+  while (running_) {
+    // ---- pacing: the DeckLink card's frame clock if there is one, else a timer
+    if (mx.cardDriven) {
+      std::unique_lock<std::mutex> lk(mx.tm);
+      mx.tcv.wait_for(lk, std::chrono::milliseconds(250), [&] { return mx.ticks > 0 || !running_; });
+      mx.ticks = 0;
+      next = Clock::now() + interval;
+    } else {
+      std::this_thread::sleep_until(next);
+      next += interval;
+      if (Clock::now() > next + interval * 4) next = Clock::now();
+    }
+    if (!running_) break;
+    auto now = Clock::now();
+    float dt = std::min(0.1f, std::chrono::duration<float>(now - last).count());
+    last = now;
+
+    // ---- snapshot control state, advance transitions and fades
+    int pgm, pvw, type, dskIn, delayMs;
+    float prog, ftbL, ltL, dskL, vol;
+    bool act;
+    {
+      std::lock_guard<std::mutex> l(mx.m);
+      if (mx.autoActive) {
+        float p = std::chrono::duration<float, std::milli>(now - mx.t0).count() / (float)std::max(mx.durMs, 1);
+        if (p >= 1.f) {
+          std::swap(mx.program, mx.preview);
+          mx.autoActive = false;
+          mx.progress = 0;
+        } else {
+          mx.progress = p;
+        }
+      }
+      mx.ftb = approach(mx.ftb, mx.ftbOn ? 1.f : 0.f, dt / (std::max(mx.durMs, 100) / 1000.f));
+      mx.lt = approach(mx.lt, mx.ltOn ? 1.f : 0.f, dt / 0.4f);
+      mx.dsk = approach(mx.dsk, (mx.dskOn && mx.dskInput > 0) ? 1.f : 0.f, dt / 0.3f);
+      pgm = mx.program; pvw = mx.preview; type = mx.type;
+      prog = mx.progress; act = mx.autoActive;
+      ftbL = mx.ftb; ltL = mx.lt; dskL = mx.dsk; dskIn = mx.dskInput;
+      vol = mx.mute ? 0.f : mx.volume;
+      delayMs = mx.delayMs;
+    }
+
+    // ---- video: composite on the GPU
+    GpuParams gp;
+    auto src = [&](int in) {
+      GpuSource s;
+      s.f = inputFrame(in);
+      s.slot = in;
+      s.fit = in ? slots_[in - 1].fit.load() : 0;
+      return s;
+    };
+    gp.a = src(pgm);
+    if (act) gp.b = src(pvw);
+    gp.trans = act;
+    gp.type = type;
+    gp.progress = prog;
+    if (dskL > 0.001f && dskIn > 0) {
+      gp.key.f = inputFrame(dskIn);
+      gp.key.slot = dskIn;
+      gp.keyLevel = dskL;
+    }
+    if (ltL > 0.001f) {
+      LTOverlay ov = lt_.snapshot();
+      if (ov.bmp) {
+        float x0 = 0, y0 = 0, x1 = (float)W, y1 = (float)H;
+        if (!ov.fullscreen) {
+          const int ow = (int)(ov.bmp->w * ov.scale), oh = (int)(ov.bmp->h * ov.scale);
+          const float e = 1.f - std::pow(1.f - std::min(ltL, 1.f), 3.f);  // ease-out slide
+          const float margin = ov.marginX * W / 1920.0f;
+          x0 = ov.right ? (W - (ow + margin) * e) : (-ow + (ow + margin) * e);
+          y0 = H - oh - ov.marginBottom * H / 1080.0f;
+          x1 = x0 + ow;
+          y1 = y0 + oh;
+        }
+        gp.lt = ov.bmp;
+        gp.ltVer = ov.version;
+        gp.ltRect[0] = x0 / W; gp.ltRect[1] = y0 / H; gp.ltRect[2] = x1 / W; gp.ltRect[3] = y1 / H;
+        gp.ltAlpha = std::min(ltL, 1.f);
+      }
+    }
+    gp.ftb = ftbL;
+
+    auto out = std::make_shared<Frame>();
+    out->w = W;
+    out->h = H;
+    out->id = nextFrameId();
+    out->px.assign(bytes, 0);
+    if (!gpu_.render(m, gp, *out))
+      for (size_t i = 3; i < bytes; i += 4) out->px[i] = 255;  // black on GPU failure
+
+    // ---- audio mixer: input strip (fader, balance, mute, delay) -> per-mix route
+    //      (follow video / always on / off) -> master gain + FTB -> output delay -> limiter.
+    //      All gain changes are ramped across the block, so mutes, cuts and faders do not click.
+    {
+      const int64_t s0 = (int64_t)tickNo * kAudioRate * cfg_.fmt.fpsD / cfg_.fmt.fpsN;
+      const int64_t s1 = (int64_t)(tickNo + 1) * kAudioRate * cfg_.fmt.fpsD / cfg_.fmt.fpsN;
+      const int n = (int)(s1 - s0);
+      tickNo++;
+      L.assign((size_t)n, 0.f);
+      R.assign((size_t)n, 0.f);
+      tl.resize((size_t)n);
+      tr.resize((size_t)n);
+      const int latMs = audioLatencyMs_.load();
+      float eP = 1.f, eV = 0.f;  // equal-power crossfade levels for program / preview
+      if (act) {
+        const float a = std::clamp(prog, 0.f, 1.f) * 1.5707963f;
+        eP = std::cos(a);
+        eV = std::sin(a);
+      }
+
+      for (int i = 0; i < kSlots; i++) {
+        Slot& s = slots_[i];
+        const int input = i + 1;
+        // always read, even when unrouted, so the cursor stays current and the meter works
+        s.rx.audio().read(m, n, (latMs + s.delayMs.load()) * (kAudioRate / 1000), tl.data(), tr.data());
+        if (m == 0) {  // input meters (pre-fader), updated by mix 1's pass
+          float pl = 0.f, pr = 0.f;
+          for (int k = 0; k < n; k++) {
+            pl = std::max(pl, std::fabs(tl[k]));
+            pr = std::max(pr, std::fabs(tr[k]));
+          }
+          inPeakL[i] = std::max(pl, inPeakL[i].load() * 0.9f);
+          inPeakR[i] = std::max(pr, inPeakR[i].load() * 0.9f);
+        }
+        const float f = s.mute.load() ? 0.f : s.gain.load();
+        const float pan = s.pan.load();
+        const float sl = f * (pan > 0.f ? 1.f - pan : 1.f);
+        const float sr = f * (pan < 0.f ? 1.f + pan : 1.f);
+        float rg = 0.f;
+        switch (s.route[m].load()) {
+          case 1: rg = 1.f; break;
+          case 2: rg = 0.f; break;
+          default:  // follow video: program, preview while transitioning, key source while the key is up
+            if (input == pgm) rg = std::max(rg, eP);
+            if (act && input == pvw) rg = std::max(rg, eV);
+            if (input == dskIn) rg = std::max(rg, dskL);
+        }
+        const float a0l = lastSl[i], a0r = lastSr[i], r0 = lastRg[i];
+        const bool silentNow = (sl == 0.f && sr == 0.f) || rg == 0.f;
+        const bool silentBefore = (a0l == 0.f && a0r == 0.f) || r0 == 0.f;
+        if (!(silentNow && silentBefore)) {
+          for (int k = 0; k < n; k++) {
+            const float t = (float)(k + 1) / (float)n;
+            const float g = r0 + (rg - r0) * t;
+            L[k] += tl[k] * (a0l + (sl - a0l) * t) * g;
+            R[k] += tr[k] * (a0r + (sr - a0r) * t) * g;
+          }
+        }
+        lastSl[i] = sl;
+        lastSr[i] = sr;
+        lastRg[i] = rg;
+      }
+
+      const float master = vol * (1.f - std::min(ftbL, 1.f));
+      for (int k = 0; k < n; k++) {
+        const float g = lastMaster + (master - lastMaster) * ((float)(k + 1) / (float)n);
+        L[k] *= g;
+        R[k] *= g;
+      }
+      lastMaster = master;
+      delay.process(L.data(), R.data(), n, delayMs * (kAudioRate / 1000));
+      const float minG = lim.process(L.data(), R.data(), n);
+      float pl = 0.f, pr = 0.f;
+      for (int k = 0; k < n; k++) {
+        pl = std::max(pl, std::fabs(L[k]));
+        pr = std::max(pr, std::fabs(R[k]));
+      }
+      mx.peakL = std::max(pl, mx.peakL.load() * 0.9f);
+      mx.peakR = std::max(pr, mx.peakR.load() * 0.9f);
+      mx.grDb = 20.f * std::log10(std::max(minG, 1e-4f));
+      if (mx.sender) mx.sender->sendAudio(L.data(), R.data(), n);
+      mx.audio->push(L.data(), R.data(), n);
+    }
+
+    if (mx.sender) mx.sender->send(*out);
+    {
+      std::lock_guard<std::mutex> l(mx.om);
+      mx.out = std::move(out);
+    }
+  }
+}
+
+// --------------------------------------------------------------- controls
+bool Switcher::setPreview(int m, int in) {
+  if (!validMix(m) || in < 0 || in > kSlots) return false;
+  std::lock_guard<std::mutex> l(mixes_[m - 1].m);
+  if (!mixes_[m - 1].autoActive) mixes_[m - 1].preview = in;
+  return true;
+}
+
+bool Switcher::setProgram(int m, int in) {
+  if (!validMix(m) || in < 0 || in > kSlots) return false;
+  std::lock_guard<std::mutex> l(mixes_[m - 1].m);
+  mixes_[m - 1].autoActive = false;
+  mixes_[m - 1].progress = 0;
+  mixes_[m - 1].program = in;
+  return true;
+}
+
+bool Switcher::cut(int m) {
+  if (!validMix(m)) return false;
+  std::lock_guard<std::mutex> l(mixes_[m - 1].m);
+  mixes_[m - 1].autoActive = false;
+  mixes_[m - 1].progress = 0;
+  std::swap(mixes_[m - 1].program, mixes_[m - 1].preview);
+  return true;
+}
+
+bool Switcher::autoTrans(int m) {
+  if (!validMix(m)) return false;
+  Mix& mx = mixes_[m - 1];
+  std::lock_guard<std::mutex> l(mx.m);
+  if (!mx.autoActive && mx.program != mx.preview) {
+    mx.autoActive = true;
+    mx.t0 = Clock::now();
+    mx.progress = 0;
+  }
+  return true;
+}
+
+bool Switcher::setTransition(int m, const std::string& type, int durMs) {
+  if (!validMix(m)) return false;
+  {
+    std::lock_guard<std::mutex> l(mixes_[m - 1].m);
+    if (type == "mix") mixes_[m - 1].type = 0;
+    else if (type == "wipe") mixes_[m - 1].type = 1;
+    if (durMs >= 0) mixes_[m - 1].durMs = std::clamp(durMs, 100, 10000);
+  }
+  save();
+  return true;
+}
+
+bool Switcher::setFtb(int m, int on) {
+  if (!validMix(m)) return false;
+  std::lock_guard<std::mutex> l(mixes_[m - 1].m);
+  mixes_[m - 1].ftbOn = applyTri(mixes_[m - 1].ftbOn, on) != 0;
+  return true;
+}
+
+bool Switcher::setLt(int m, int on) {
+  if (!validMix(m)) return false;
+  std::lock_guard<std::mutex> l(mixes_[m - 1].m);
+  mixes_[m - 1].ltOn = applyTri(mixes_[m - 1].ltOn, on) != 0;
+  return true;
+}
+
+bool Switcher::setDsk(int m, int input, int on) {
+  if (!validMix(m) || input > kSlots) return false;
+  std::lock_guard<std::mutex> l(mixes_[m - 1].m);
+  if (input >= 0) mixes_[m - 1].dskInput = input;
+  mixes_[m - 1].dskOn = applyTri(mixes_[m - 1].dskOn, on) != 0;
+  return true;
+}
+
+bool Switcher::setAudio(int m, float volume, int mute, int delayMs) {
+  if (!validMix(m)) return false;
+  {
+    std::lock_guard<std::mutex> l(mixes_[m - 1].m);
+    if (volume >= 0.f) mixes_[m - 1].volume = std::clamp(volume, 0.f, 4.f);
+    mixes_[m - 1].mute = applyTri(mixes_[m - 1].mute, mute) != 0;
+    if (delayMs >= 0) mixes_[m - 1].delayMs = std::clamp(delayMs, 0, 500);
+  }
+  save();
+  return true;
+}
+
+void Switcher::setAudioLatency(int ms) {
+  audioLatencyMs_ = std::clamp(ms, 40, 500);
+  save();
+}
+
+json Switcher::meters() {
+  json j;
+  j["inputs"] = json::array();
+  for (int i = 0; i < kSlots; i++) j["inputs"].push_back(json::array({inPeakL[i].load(), inPeakR[i].load()}));
+  j["mixes"] = json::array();
+  for (int m = 0; m < kMixes; m++)
+    j["mixes"].push_back(json::array({mixes_[m].peakL.load(), mixes_[m].peakR.load(), mixes_[m].grDb.load()}));
+  return j;
+}
+
+void Switcher::setLtContent(const json& j) {
+  lt_.set(j);
+  save();
+}
+
+bool Switcher::setInput(int slot, const json& j) {
+  if (slot < 1 || slot > kSlots) return false;
+  Slot& s = slots_[slot - 1];
+  if (j.contains("label")) s.label = j["label"].get<std::string>();
+  if (j.contains("fit")) {
+    std::string f = j["fit"].get<std::string>();
+    s.fit = f == "fill" ? 1 : f == "stretch" ? 2 : 0;
+  }
+  if (j.contains("gain")) s.gain = std::clamp(j["gain"].get<float>(), 0.f, 4.f);
+  if (j.contains("pan")) s.pan = std::clamp(j["pan"].get<float>(), -1.f, 1.f);
+  if (j.contains("mute")) {
+    const auto& v = j["mute"];
+    s.mute = v.is_string() ? !s.mute.load() : v.get<bool>();
+  }
+  if (j.contains("delayMs")) s.delayMs = std::clamp(j["delayMs"].get<int>(), 0, 500);
+  if (j.contains("chan")) {
+    s.chan = chanFromName(j["chan"].get<std::string>());
+    s.rx.setChanMode(s.chan.load());
+  }
+  if (j.contains("route") && j["route"].is_object())
+    for (int m = 0; m < kMixes; m++) {
+      const std::string k = std::to_string(m + 1);
+      if (j["route"].contains(k)) s.route[m] = routeFromName(j["route"][k].get<std::string>());
+    }
+  if (j.contains("source")) {
+    s.source = j["source"].get<std::string>();
+    s.rx.connect(s.source);
+  }
+  save();
+  return true;
+}
+
+// ------------------------------------------------------------------ state
+json Switcher::state() {
+  json j;
+  j["format"] = {{"w", cfg_.fmt.w}, {"h", cfg_.fmt.h}, {"fpsN", cfg_.fmt.fpsN}, {"fpsD", cfg_.fmt.fpsD}};
+  j["gpu"] = gpu_.ok();
+  j["audioLatencyMs"] = audioLatencyMs_.load();
+  json src = json::array();
+  if (finder_)
+    for (auto& s : finder_->sources())
+      if (s.find(cfg_.ndiPrefix + " MIX") == std::string::npos) src.push_back(s);  // hide our own outputs
+  j["sources"] = src;
+  j["inputs"] = json::array();
+  for (int i = 0; i < kSlots; i++) {
+    FramePtr f = slots_[i].rx.latest();
+    {
+      auto st = slots_[i].rx.audio().stats();
+      json route = json::object();
+      for (int m = 0; m < kMixes; m++) route[std::to_string(m + 1)] = kRouteNames[slots_[i].route[m].load()];
+      j["inputs"].push_back(
+          {{"slot", i + 1}, {"label", slots_[i].label}, {"source", slots_[i].source},
+           {"fit", kFitNames[slots_[i].fit.load()]}, {"gain", slots_[i].gain.load()},
+           {"pan", slots_[i].pan.load()}, {"mute", slots_[i].mute.load()},
+           {"chan", kChanNames[slots_[i].chan.load()]}, {"delayMs", slots_[i].delayMs.load()},
+           {"route", route}, {"underruns", st.under}, {"overruns", st.over},
+           {"connected", slots_[i].rx.connected()}, {"alpha", f ? f->alpha : false},
+           {"w", f ? f->w : 0}, {"h", f ? f->h : 0}});
+    }
+  }
+  j["mixes"] = json::array();
+  for (int m = 0; m < kMixes; m++) {
+    Mix& mx = mixes_[m];
+    std::lock_guard<std::mutex> l(mx.m);
+    j["mixes"].push_back(
+        {{"id", m + 1}, {"ndiName", cfg_.ndiPrefix + " MIX " + std::to_string(m + 1)},
+         {"decklink", cfg_.decklink[m]}, {"cardClock", mx.cardDriven.load()},
+         {"program", mx.program}, {"preview", mx.preview},
+         {"transition", {{"type", mx.type == 0 ? "mix" : "wipe"}, {"durationMs", mx.durMs},
+                         {"active", mx.autoActive}, {"progress", mx.progress}}},
+         {"ftb", mx.ftbOn}, {"lt", mx.ltOn},
+         {"dsk", {{"input", mx.dskInput}, {"on", mx.dskOn}}},
+         {"volume", mx.volume}, {"mute", mx.mute}, {"delayMs", mx.delayMs},
+         {"cardUnderruns", mx.audio->underruns.load()}});
+  }
+  j["lt"] = lt_.get();
+  return j;
+}
+
+// -------------------------------------------------------------- thumbnails
+std::vector<uint8_t> Switcher::thumb(const std::string& kind, int idx) {
+  FramePtr f;
+  if (kind == "pgm") f = mixOutput(idx - 1);
+  else if (kind == "pvw" && validMix(idx)) {
+    int p;
+    {
+      std::lock_guard<std::mutex> l(mixes_[idx - 1].m);
+      p = mixes_[idx - 1].preview;
+    }
+    f = inputFrame(p);
+  } else if (kind == "in") f = inputFrame(idx);
+
+  const int tw = 320, th = 180;
+  std::vector<uint8_t> rgb((size_t)tw * th * 3, 0);
+  if (f && f->w > 0 && f->h > 0)
+    for (int y = 0; y < th; y++)
+      for (int x = 0; x < tw; x++) {
+        const uint8_t* s = f->px.data() + ((size_t)(y * f->h / th) * f->w + (x * f->w / tw)) * 4;
+        uint8_t* d = &rgb[((size_t)y * tw + x) * 3];
+        d[0] = s[2]; d[1] = s[1]; d[2] = s[0];
+      }
+  std::vector<uint8_t> jpg;
+  stbi_write_jpg_to_func(
+      [](void* ctx, void* data, int n) {
+        auto* v = (std::vector<uint8_t>*)ctx;
+        v->insert(v->end(), (uint8_t*)data, (uint8_t*)data + n);
+      },
+      &jpg, tw, th, 3, rgb.data(), 60);
+  return jpg;
+}
+
+// ------------------------------------------------------------ persistence
+void Switcher::save() {
+  std::lock_guard<std::mutex> l(cfgMu_);
+  json j;
+  j["slots"] = json::array();
+  for (auto& s : slots_)
+    j["slots"].push_back({{"label", s.label}, {"source", s.source}, {"fit", kFitNames[s.fit.load()]},
+                          {"gain", s.gain.load()}, {"pan", s.pan.load()}, {"mute", s.mute.load()},
+                          {"chan", kChanNames[s.chan.load()]}, {"delayMs", s.delayMs.load()},
+                          {"route", json::array({kRouteNames[s.route[0].load()], kRouteNames[s.route[1].load()]})}});
+  j["mixes"] = json::array();
+  for (auto& m : mixes_) {
+    std::lock_guard<std::mutex> ml(m.m);
+    j["mixes"].push_back({{"type", m.type == 0 ? "mix" : "wipe"}, {"durationMs", m.durMs}, {"volume", m.volume},
+                          {"delayMs", m.delayMs}});
+  }
+  j["lt"] = lt_.get();
+  j["audioLatencyMs"] = audioLatencyMs_.load();
+  std::ofstream(cfg_.configPath) << j.dump(2);
+}
+
+void Switcher::load() {
+  std::ifstream in(cfg_.configPath);
+  if (!in) return;
+  json j = json::parse(in, nullptr, false);
+  if (j.is_discarded()) return;
+  try {
+    if (j.contains("slots"))
+      for (size_t i = 0; i < j["slots"].size() && i < (size_t)kSlots; i++) {
+        slots_[i].label = j["slots"][i].value("label", slots_[i].label);
+        slots_[i].source = j["slots"][i].value("source", "");
+        std::string f = j["slots"][i].value("fit", "fit");
+        slots_[i].fit = f == "fill" ? 1 : f == "stretch" ? 2 : 0;
+        slots_[i].gain = j["slots"][i].value("gain", 1.0f);
+        slots_[i].pan = j["slots"][i].value("pan", 0.0f);
+        slots_[i].mute = j["slots"][i].value("mute", false);
+        slots_[i].chan = chanFromName(j["slots"][i].value("chan", "auto"));
+        slots_[i].rx.setChanMode(slots_[i].chan.load());
+        slots_[i].delayMs = j["slots"][i].value("delayMs", 0);
+        if (j["slots"][i].contains("route"))
+          for (int m = 0; m < kMixes && m < (int)j["slots"][i]["route"].size(); m++)
+            slots_[i].route[m] = routeFromName(j["slots"][i]["route"][m].get<std::string>());
+      }
+    if (j.contains("mixes"))
+      for (size_t i = 0; i < j["mixes"].size() && i < (size_t)kMixes; i++) {
+        mixes_[i].type = j["mixes"][i].value("type", "mix") == "wipe" ? 1 : 0;
+        mixes_[i].durMs = j["mixes"][i].value("durationMs", 1000);
+        mixes_[i].volume = j["mixes"][i].value("volume", 1.0f);
+        mixes_[i].delayMs = j["mixes"][i].value("delayMs", 0);
+      }
+    if (j.contains("lt")) lt_.set(j["lt"]);
+    audioLatencyMs_ = std::clamp(j.value("audioLatencyMs", 100), 40, 500);
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "[config] ignoring bad config: %s\n", e.what());
+  }
+}

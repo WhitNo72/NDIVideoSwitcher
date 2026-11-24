@@ -1,0 +1,187 @@
+#include <httplib.h>
+
+#include <windows.h>
+#include <timeapi.h>
+
+#include <atomic>
+#include <cmath>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <sstream>
+
+#include "mixer.h"
+
+using json = nlohmann::json;
+
+static httplib::Server* g_server = nullptr;
+static void onSignal(int) {
+  if (g_server) g_server->stop();
+}
+
+static void usage() {
+  std::puts(
+      "switcher.exe [options]\n"
+      "  --port N          web/API port (default 8080)\n"
+      "  --web DIR         web UI folder (default web)\n"
+      "  --width N --height N   output size (default 1920x1080)\n"
+      "  --fps F           25, 29.97, 30, 50, 59.94, 60 (default 29.97)\n"
+      "  --name PREFIX     NDI output prefix (default MINIS) -> 'MINIS MIX 1', 'MINIS MIX 2'\n"
+      "  --decklink A,B    DeckLink device index for mix 1,2; -1 = off (default 0,1)\n"
+      "  --font FILE       lower-third font (default C:/Windows/Fonts/segoeui.ttf)\n"
+      "  --font-bold FILE  lower-third bold font (default C:/Windows/Fonts/segoeuib.ttf)\n"
+      "  --graphics DIR    PNG lower-third graphics folder (default graphics)\n"
+      "  --config FILE     settings file (default switcher.json)");
+}
+
+static void setFps(Format& f, double v) {
+  if (std::fabs(v - 29.97) < 0.01) { f.fpsN = 30000; f.fpsD = 1001; }
+  else if (std::fabs(v - 59.94) < 0.01) { f.fpsN = 60000; f.fpsD = 1001; }
+  else if (std::fabs(v - 23.976) < 0.01) { f.fpsN = 24000; f.fpsD = 1001; }
+  else { f.fpsN = (int)std::lround(v); f.fpsD = 1; }
+}
+
+int main(int argc, char** argv) {
+  SwitcherConfig cfg;
+  setFps(cfg.fmt, 29.97);
+  int port = 8080;
+  std::string web = "web";
+  for (int i = 1; i < argc; i++) {
+    std::string a = argv[i];
+    auto val = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
+    if (a == "--port") port = std::atoi(val().c_str());
+    else if (a == "--web") web = val();
+    else if (a == "--width") cfg.fmt.w = std::atoi(val().c_str());
+    else if (a == "--height") cfg.fmt.h = std::atoi(val().c_str());
+    else if (a == "--fps") setFps(cfg.fmt, std::atof(val().c_str()));
+    else if (a == "--name") cfg.ndiPrefix = val();
+    else if (a == "--font") cfg.fontPath = val();
+    else if (a == "--font-bold") cfg.fontBoldPath = val();
+    else if (a == "--graphics") cfg.graphicsDir = val();
+    else if (a == "--config") cfg.configPath = val();
+    else if (a == "--decklink") {
+      std::stringstream ss(val());
+      std::string t;
+      int k = 0;
+      while (std::getline(ss, t, ',') && k < kMixes) cfg.decklink[k++] = std::atoi(t.c_str());
+    } else { usage(); return a == "--help" ? 0 : 1; }
+  }
+
+  if (!NDIlib_initialize()) {
+    std::fprintf(stderr, "NDI could not be initialised (unsupported CPU or missing runtime)\n");
+    return 1;
+  }
+  timeBeginPeriod(1);  // 1 ms timer resolution so the software frame timer is accurate
+
+  int rc = 0;
+  {
+    Switcher sw(cfg);
+    if (!sw.gpuOk()) {
+      std::fprintf(stderr, "Direct3D 11 compositor failed to start; see messages above\n");
+      rc = 1;
+    } else {
+      sw.start();
+
+      httplib::Server svr;
+      g_server = &svr;
+      std::signal(SIGINT, onSignal);
+      std::signal(SIGTERM, onSignal);
+
+      svr.set_payload_max_length(32 * 1024 * 1024);
+      svr.set_default_headers({{"Access-Control-Allow-Origin", "*"}});
+      svr.set_exception_handler([](const httplib::Request&, httplib::Response& res, std::exception_ptr) {
+        res.status = 400;
+        res.set_content("{\"error\":\"bad request\"}", "application/json");
+      });
+
+      auto reply = [&](httplib::Response& res, bool ok) {
+        res.status = ok ? 200 : 400;
+        res.set_content(sw.state().dump(), "application/json");
+      };
+      auto body = [](const httplib::Request& req) {
+        json b = json::parse(req.body.empty() ? "{}" : req.body, nullptr, false);
+        return b.is_discarded() ? json::object() : b;
+      };
+      // tri-state from JSON: true/false/"toggle"; `absent` is returned if the key is missing
+      auto tri = [](const json& b, const char* k, int absent) -> int {
+        if (!b.contains(k)) return absent;
+        const json& v = b[k];
+        if (v.is_string()) return v.get<std::string>() == "toggle" ? -1 : -2;
+        return v.get<bool>() ? 1 : 0;
+      };
+
+      svr.Get("/api/state", [&](const httplib::Request&, httplib::Response& res) { reply(res, true); });
+
+      svr.Get(R"(/api/thumb/(pgm|pvw|in)/(\d+))", [&](const httplib::Request& req, httplib::Response& res) {
+        auto jpg = sw.thumb(req.matches[1], std::stoi(req.matches[2]));
+        res.set_header("Cache-Control", "no-store");
+        res.set_content(std::string(jpg.begin(), jpg.end()), "image/jpeg");
+      });
+
+      // POST /api/mix/{1|2}/{preview|program|cut|auto|transition|ftb|lt|dsk|audio}
+      svr.Post(R"(/api/mix/(\d+)/(\w+))", [&](const httplib::Request& req, httplib::Response& res) {
+        json b = body(req);
+        int m = std::stoi(req.matches[1]);
+        std::string a = req.matches[2];
+        bool ok = true;
+        if (a == "preview") ok = sw.setPreview(m, b.value("input", 0));
+        else if (a == "program") ok = sw.setProgram(m, b.value("input", 0));
+        else if (a == "cut") ok = sw.cut(m);
+        else if (a == "auto") ok = sw.autoTrans(m);
+        else if (a == "transition") ok = sw.setTransition(m, b.value("type", std::string()), b.value("durationMs", -1));
+        else if (a == "ftb") ok = sw.setFtb(m, tri(b, "on", -1));
+        else if (a == "lt") ok = sw.setLt(m, tri(b, "on", -1));
+        else if (a == "dsk")  // {"input":n} sets the key source; {"on":true|false|"toggle"}; {} toggles
+          ok = sw.setDsk(m, b.contains("input") ? b["input"].get<int>() : -1, tri(b, "on", b.contains("input") ? -2 : -1));
+        else if (a == "audio") {  // {"volume":0..4,"delayMs":0..500}; {"mute":true|false|"toggle"}; {} toggles mute
+          const bool other = b.contains("volume") || b.contains("delayMs");
+          ok = sw.setAudio(m, b.contains("volume") ? b["volume"].get<float>() : -1.f, tri(b, "mute", other ? -2 : -1),
+                           b.contains("delayMs") ? b["delayMs"].get<int>() : -1);
+        }
+        else ok = false;
+        reply(res, ok);
+      });
+
+      // POST /api/lt  {line1,line2,accent,bg,text,bgAlpha,position,marginX,marginBottom,graphic,mode}
+      svr.Post("/api/lt", [&](const httplib::Request& req, httplib::Response& res) {
+        sw.setLtContent(body(req));
+        reply(res, true);
+      });
+
+      // POST /api/input/{1..8}  {label, source, fit: fit|fill|stretch, gain: 0..2}
+      svr.Post(R"(/api/input/(\d+))", [&](const httplib::Request& req, httplib::Response& res) {
+        reply(res, sw.setInput(std::stoi(req.matches[1]), body(req)));
+      });
+
+      // PNG lower-third graphics: GET list, POST raw PNG bytes to /api/graphic?name=file.png
+      svr.Get("/api/graphics", [&](const httplib::Request&, httplib::Response& res) {
+        res.set_content(json(sw.graphics()).dump(), "application/json");
+      });
+      svr.Post("/api/graphic", [&](const httplib::Request& req, httplib::Response& res) {
+        bool ok = sw.saveGraphic(req.get_param_value("name"), req.body);
+        res.status = ok ? 200 : 400;
+        res.set_content(json(sw.graphics()).dump(), "application/json");
+      });
+
+      // audio mixer: GET /api/meters (poll ~10 Hz), POST /api/audio {"latencyMs":40..500} (input jitter buffer)
+      svr.Get("/api/meters", [&](const httplib::Request&, httplib::Response& res) {
+        res.set_content(sw.meters().dump(), "application/json");
+      });
+      svr.Post("/api/audio", [&](const httplib::Request& req, httplib::Response& res) {
+        json b = body(req);
+        if (b.contains("latencyMs")) sw.setAudioLatency(b["latencyMs"].get<int>());
+        reply(res, true);
+      });
+
+      svr.set_mount_point("/", web);
+      std::printf("Mini switcher running: http://localhost:%d  (NDI: %s MIX 1 / MIX 2)\n", port,
+                  cfg.ndiPrefix.c_str());
+      if (!svr.listen("0.0.0.0", port)) std::fprintf(stderr, "could not listen on port %d\n", port);
+      g_server = nullptr;
+    }
+  }  // Switcher stops its threads here, before NDI is torn down
+
+  timeEndPeriod(1);
+  NDIlib_destroy();
+  return rc;
+}

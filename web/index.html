@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mini Switcher</title>
+<style>
+:root{--bg:#111418;--panel:#1a1f26;--line:#2b323c;--txt:#e6e9ee;--mut:#8b94a1;--pgm:#e5484d;--pvw:#30a46c;--acc:#3e63dd}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:14px system-ui,sans-serif}
+header{display:flex;gap:16px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line)}
+header h1{font-size:16px;margin:0;flex:1}
+.dot{width:10px;height:10px;border-radius:50%;background:#555;display:inline-block;margin-right:6px}
+.dot.on{background:var(--pvw)}
+nav button{background:none;border:0;color:var(--mut);padding:6px 12px;cursor:pointer;font-size:14px;border-bottom:2px solid transparent}
+nav button.sel{color:var(--txt);border-color:var(--acc)}
+main{padding:16px;max-width:1400px;margin:auto}
+.mixes{display:grid;grid-template-columns:repeat(auto-fit,minmax(520px,1fr));gap:16px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.panel h2{margin:0 0 4px;font-size:15px}
+.sub{color:var(--mut);font-size:12px;margin-bottom:10px}
+.mon{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.mon figure{margin:0}
+.mon img{width:100%;aspect-ratio:16/9;background:#000;display:block;border:3px solid var(--line);border-radius:4px}
+.mon .p img{border-color:var(--pgm)}.mon .v img{border-color:var(--pvw)}
+.mon figcaption{font-size:11px;color:var(--mut);margin-top:3px;text-transform:uppercase;letter-spacing:.08em}
+.bus{display:grid;grid-template-columns:repeat(9,1fr);gap:5px;margin-bottom:6px}
+.bus b{grid-column:1/-1;font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.08em}
+button.in{padding:10px 2px;background:#252c36;border:1px solid var(--line);border-radius:6px;color:var(--txt);cursor:pointer;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button.in:hover{background:#2e3744}
+.bus.pgm button.on{background:var(--pgm);border-color:var(--pgm)}
+.bus.pvw button.on{background:var(--pvw);border-color:var(--pvw)}
+button.in.off{opacity:.45}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.row .lbl{color:var(--mut);font-size:12px;min-width:44px}
+.btn{padding:9px 16px;background:#252c36;border:1px solid var(--line);border-radius:6px;color:var(--txt);cursor:pointer;font-weight:600}
+.btn:hover{background:#2e3744}.btn.cut{background:var(--pgm);border-color:var(--pgm)}.btn.auto{background:var(--acc);border-color:var(--acc)}
+.btn.lit{background:var(--pgm);border-color:var(--pgm)}.btn.ltlit{background:#c98a00;border-color:#c98a00}
+select,input[type=text],input[type=number]{background:#0f1318;border:1px solid var(--line);color:var(--txt);padding:7px;border-radius:5px;font-size:13px}
+.bar{height:6px;background:#0f1318;border-radius:3px;overflow:hidden;margin-top:10px}.bar i{display:block;height:100%;width:0;background:var(--acc)}
+table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;font-size:13px}
+td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
+.grid2{display:grid;grid-template-columns:160px 1fr;gap:8px 12px;align-items:center;max-width:680px}
+.hide{display:none}
+.warn{background:#4a1f1f;border:1px solid var(--pgm);padding:8px 12px;border-radius:6px;margin-bottom:12px}
+.console{display:flex;gap:8px;overflow-x:auto;padding-bottom:8px}
+.strip{background:#151a20;border:1px solid var(--line);border-radius:8px;padding:8px;width:108px;flex:0 0 auto;display:flex;flex-direction:column;gap:6px;align-items:center;font-size:12px}
+.strip.mst{width:128px;border-color:var(--acc)}
+.strip .nm{font-weight:600;max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.strip select{width:92px;font-size:11px;padding:3px}
+.strip input[type=number]{width:54px;padding:3px}
+.mtr{display:flex;gap:4px;align-items:flex-end}
+.m{position:relative;width:10px;height:170px;background:#0b0e12;border-radius:2px;overflow:hidden}
+.m i{position:absolute;bottom:0;left:0;right:0;height:0;background:linear-gradient(to top,#30a46c 0,#30a46c 68%,#d9a400 83%,#e5484d 100%);background-size:100% 170px;background-position:bottom}
+.m b{position:absolute;left:0;right:0;height:2px;bottom:0;background:#fff}
+.fader{writing-mode:vertical-lr;direction:rtl;height:170px;width:26px}
+.btn.sm{padding:5px 10px;font-size:11px}
+.strip .db{font-variant-numeric:tabular-nums;color:var(--mut)}
+.rt{display:flex;gap:4px;align-items:center;color:var(--mut);font-size:11px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Mini Switcher</h1>
+  <nav><button id="t-mix" class="sel">Mixers</button><button id="t-aud">Audio</button><button id="t-set">Inputs &amp; Lower third</button></nav>
+  <span><span class="dot" id="conn"></span><span id="fmt">offline</span></span>
+</header>
+<main>
+  <div id="gpuwarn" class="warn hide">The GPU compositor is not running. Check the console output of switcher.exe.</div>
+  <section id="mixes" class="mixes"></section>
+  <section id="settings" class="hide">
+    <div class="panel" style="margin-bottom:16px">
+      <h2>NDI inputs</h2>
+      <div class="sub">Assign a discovered NDI source to each slot. Scaling decides how a source that is not 16:9 fills the frame. Settings are saved automatically. A source with alpha (shown as ALPHA) can be used as a downstream key.</div>
+      <table><thead><tr><th>#</th><th>Preview</th><th>Label</th><th>NDI source</th><th>Scaling</th><th>Signal</th></tr></thead><tbody id="slots"></tbody></table>
+    </div>
+    <div class="panel">
+      <h2>Lower third</h2>
+      <div class="sub">One graphic, keyed on either or both mixes with the LT buttons. Use the built-in text strap or a PNG with transparency (authored for a 1920-wide canvas).</div>
+      <div class="grid2">
+        <label>Graphic</label><select id="lgfx"><option value="">(built-in text strap)</option></select>
+        <label>PNG upload</label><input type="file" id="lup" accept="image/png">
+        <label>PNG mode</label><select id="lmode"><option value="strap">Strap (slides in)</option><option value="fullscreen">Full screen (fades)</option></select>
+        <label>Line 1</label><input type="text" id="l1">
+        <label>Line 2</label><input type="text" id="l2">
+        <label>Accent</label><input type="color" id="lacc">
+        <label>Background</label><input type="color" id="lbg">
+        <label>Text</label><input type="color" id="ltx">
+        <label>Background opacity</label><input type="range" min="0" max="1" step="0.05" id="lal">
+        <label>Position</label><select id="lpos"><option value="left">Bottom left</option><option value="right">Bottom right</option></select>
+        <label>Side margin (px)</label><input type="number" id="lmx" min="0" max="600">
+        <label>Bottom margin (px)</label><input type="number" id="lmb" min="0" max="600">
+      </div>
+      <div class="row"><button class="btn auto" id="lapply">Apply</button>
+        <button class="btn" id="lt1">LT on Mix 1</button><button class="btn" id="lt2">LT on Mix 2</button></div>
+    </div>
+  </section>
+  <section id="audio" class="hide">
+    <div class="panel">
+      <h2>Audio mixer</h2>
+      <div class="sub">Each input has a fader, balance, mute, channel select and lip-sync delay, plus a route per mix: <b>afv</b> follows video (program, the preview during transitions, and the key source while the key is up), <b>on</b> is always mixed in, <b>off</b> never. Input meters are pre-fader; mix meters are after the master fader and limiter. Double-click a balance slider to centre it.</div>
+      <div class="console" id="console"></div>
+      <div class="row"><span class="lbl">Buffer</span>
+        <select id="alat"><option value="60">60 ms</option><option value="100">100 ms</option><option value="150">150 ms</option><option value="250">250 ms</option><option value="400">400 ms</option></select>
+        <span class="sub" style="margin:0">Input jitter buffer (adds latency). Raise it if an input reports underruns.</span></div>
+    </div>
+  </section>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const api=(p,b)=>fetch('/api/'+p,{method:b===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:b===undefined?undefined:JSON.stringify(b)}).then(r=>r.json());
+let S=null, srcKey='';
+
+// ---- build the two mixer panels
+const mixesEl=$('#mixes');
+for(const m of [1,2]){
+  const d=document.createElement('div');d.className='panel';d.id='mix'+m;
+  d.innerHTML=`<h2>Mix ${m}</h2><div class="sub" id="m${m}sub"></div>
+  <div class="mon"><figure class="p"><img id="m${m}pgm"><figcaption>Program</figcaption></figure>
+  <figure class="v"><img id="m${m}pvw"><figcaption>Preview</figcaption></figure></div>
+  <div class="bus pgm" id="m${m}bp"><b>Program (hard cut)</b></div>
+  <div class="bus pvw" id="m${m}bv"><b>Preview</b></div>
+  <div class="row">
+    <button class="btn cut" id="m${m}cut">CUT</button><button class="btn auto" id="m${m}auto">AUTO</button>
+    <select id="m${m}type"><option value="mix">Mix</option><option value="wipe">Wipe</option></select>
+    <input type="number" id="m${m}dur" min="100" max="10000" step="100" style="width:80px"> ms
+    <button class="btn" id="m${m}ftb">FTB</button><button class="btn" id="m${m}lt">LT</button>
+  </div>
+  <div class="row"><span class="lbl">Audio</span><input type="range" id="m${m}vol" min="0" max="1.5" step="0.05" style="width:150px">
+    <button class="btn" id="m${m}mute">MUTE</button>
+    <span class="lbl" style="margin-left:14px">Key</span><select id="m${m}dskin"></select><button class="btn" id="m${m}dsk">DSK</button></div>
+  <div class="bar"><i id="m${m}bar"></i></div>`;
+  mixesEl.appendChild(d);
+  for(let i=0;i<=8;i++){
+    for(const [bus,act] of [['bp','program'],['bv','preview']]){
+      const b=document.createElement('button');b.className='in';b.dataset.i=i;
+      b.onclick=()=>api(`mix/${m}/${act}`,{input:i}).then(render);
+      $(`#m${m}${bus}`).appendChild(b);
+    }
+  }
+  $(`#m${m}cut`).onclick=()=>api(`mix/${m}/cut`,{}).then(render);
+  $(`#m${m}auto`).onclick=()=>api(`mix/${m}/auto`,{}).then(render);
+  $(`#m${m}ftb`).onclick=()=>api(`mix/${m}/ftb`,{}).then(render);
+  $(`#m${m}lt`).onclick=()=>api(`mix/${m}/lt`,{}).then(render);
+  $(`#m${m}mute`).onclick=()=>api(`mix/${m}/audio`,{}).then(render);
+  $(`#m${m}dsk`).onclick=()=>api(`mix/${m}/dsk`,{}).then(render);
+  $(`#m${m}dskin`).onchange=e=>api(`mix/${m}/dsk`,{input:+e.target.value}).then(render);
+  $(`#m${m}vol`).onchange=e=>api(`mix/${m}/audio`,{volume:+e.target.value}).then(render);
+  $(`#m${m}type`).onchange=e=>api(`mix/${m}/transition`,{type:e.target.value}).then(render);
+  $(`#m${m}dur`).onchange=e=>api(`mix/${m}/transition`,{durationMs:+e.target.value}).then(render);
+}
+
+function fillDsk(m,s){
+  const sel=$(`#m${m}dskin`),key=s.inputs.map(i=>i.label+(i.alpha?'*':'')).join('|');
+  if(sel.dataset.k!==key){sel.dataset.k=key;
+    sel.innerHTML='<option value="0">(none)</option>'+s.inputs.map(i=>`<option value="${i.slot}">${esc(i.label)}${i.alpha?' (alpha)':''}</option>`).join('');}
+  if(document.activeElement!==sel)sel.value=s.mixes[m-1].dsk.input;
+}
+
+function render(s){
+  if(!s||!s.mixes)return; S=s;
+  $('#conn').className='dot on'; $('#fmt').textContent=`${s.format.w}x${s.format.h} @ ${(s.format.fpsN/s.format.fpsD).toFixed(2)}`;
+  $('#gpuwarn').classList.toggle('hide',s.gpu!==false);
+  for(const mx of s.mixes){
+    const m=mx.id;
+    $(`#m${m}sub`).textContent=`NDI: ${mx.ndiName}  |  DeckLink: ${mx.decklink>=0?'device '+mx.decklink+(mx.cardClock?' (card clock)':' (not running)'):'off'}`;
+    for(const [bus,key] of [['bp','program'],['bv','preview']])
+      document.querySelectorAll(`#m${m}${bus} button`).forEach(b=>{
+        const i=+b.dataset.i, inp=i?s.inputs[i-1]:null;
+        b.textContent=i?inp.label:'BLK';
+        b.classList.toggle('on',mx[key]===i);
+        b.classList.toggle('off',!!i&&!inp.connected);
+      });
+    $(`#m${m}ftb`).classList.toggle('lit',mx.ftb);
+    $(`#m${m}lt`).classList.toggle('ltlit',mx.lt);
+    $(`#m${m}mute`).classList.toggle('lit',mx.mute);
+    $(`#m${m}dsk`).classList.toggle('ltlit',mx.dsk.on);
+    $(`#m${m}auto`).textContent=mx.transition.active?'…':'AUTO';
+    $(`#m${m}bar`).style.width=(mx.transition.active?mx.transition.progress*100:0)+'%';
+    if(document.activeElement!==$(`#m${m}type`))$(`#m${m}type`).value=mx.transition.type;
+    if(document.activeElement!==$(`#m${m}dur`))$(`#m${m}dur`).value=mx.transition.durationMs;
+    if(document.activeElement!==$(`#m${m}vol`))$(`#m${m}vol`).value=mx.volume;
+    fillDsk(m,s);
+  }
+  const key=JSON.stringify(s.sources)+JSON.stringify(s.inputs.map(i=>[i.label,i.source,i.fit,i.gain]));
+  if(key!==srcKey&&!$('#settings').contains(document.activeElement)){srcKey=key;buildSlots();fillLt();}
+  $('#lt1').classList.toggle('ltlit',s.mixes[0].lt);$('#lt2').classList.toggle('ltlit',s.mixes[1].lt);
+  renderAudio(s);
+}
+
+function buildSlots(){
+  const tb=$('#slots');tb.innerHTML='';
+  for(const inp of S.inputs){
+    const tr=document.createElement('tr');
+    const opts=['',...new Set([...S.sources,inp.source].filter(Boolean))];
+    tr.innerHTML=`<td>${inp.slot}</td><td><img id="th${inp.slot}"></td>
+      <td><input type="text" value="${esc(inp.label)}" data-k="label"></td>
+      <td><select data-k="source">${opts.map(o=>`<option value="${esc(o)}"${o===inp.source?' selected':''}>${esc(o)||'(none)'}</option>`).join('')}</select></td>
+      <td><select data-k="fit">${['fit','fill','stretch'].map(f=>`<option value="${f}"${f===inp.fit?' selected':''}>${f}</option>`).join('')}</select></td>
+      <td>${inp.connected?`${inp.w}x${inp.h}${inp.alpha?' ALPHA':''}`:'—'}</td>`;
+    tr.querySelectorAll('[data-k]').forEach(el=>el.onchange=()=>{
+      const v=el.dataset.k==='gain'?+el.value:el.value;
+      api('input/'+inp.slot,{[el.dataset.k]:v}).then(render);});
+    tb.appendChild(tr);
+  }
+}
+function fillLt(){
+  const l=S.lt;$('#l1').value=l.line1;$('#l2').value=l.line2;$('#lacc').value=l.accent.toLowerCase();
+  $('#lbg').value=l.bg.toLowerCase();$('#ltx').value=l.text.toLowerCase();$('#lal').value=l.bgAlpha;
+  $('#lpos').value=l.position;$('#lmx').value=l.marginX;$('#lmb').value=l.marginBottom;
+  $('#lmode').value=l.mode;$('#lgfx').value=l.graphic;
+}
+async function loadGraphics(){
+  const list=await api('graphics'), sel=$('#lgfx'), cur=S?S.lt.graphic:sel.value;
+  sel.innerHTML='<option value="">(built-in text strap)</option>'+list.map(g=>`<option value="${esc(g)}">${esc(g)}</option>`).join('');
+  sel.value=cur;
+}
+$('#lup').onchange=async e=>{
+  const f=e.target.files[0]; if(!f)return;
+  await fetch('/api/graphic?name='+encodeURIComponent(f.name),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f});
+  e.target.value=''; await loadGraphics(); $('#lgfx').value=f.name;
+};
+$('#lapply').onclick=()=>api('lt',{line1:$('#l1').value,line2:$('#l2').value,accent:$('#lacc').value,bg:$('#lbg').value,
+  text:$('#ltx').value,bgAlpha:+$('#lal').value,position:$('#lpos').value,marginX:+$('#lmx').value,marginBottom:+$('#lmb').value,
+  graphic:$('#lgfx').value,mode:$('#lmode').value}).then(render);
+$('#lt1').onclick=()=>api('mix/1/lt',{}).then(render);
+$('#lt2').onclick=()=>api('mix/2/lt',{}).then(render);
+
+// ---- audio console
+const ROUTES=['afv','on','off'], CHANS=['auto','1','2','3-4','5-6','7-8'], hold={};
+const dbOf=v=>v>1e-5?20*Math.log10(v):-120;
+const posToGain=p=>p<=0.001?0:Math.pow(10,(-60+p*70)/20);          // fader: -60..+10 dB, bottom = off
+const gainToPos=g=>g<=0.001?0:Math.max(0,Math.min(1,(20*Math.log10(g)+60)/70));
+const fmtDb=g=>g<=0.001?'-inf dB':(20*Math.log10(g)).toFixed(1)+' dB';
+function throttle(fn,ms){let t=0,to=null;return v=>{const n=Date.now();clearTimeout(to);if(n-t>=ms){t=n;fn(v);}else to=setTimeout(()=>{t=Date.now();fn(v)},ms);};}
+const opts=a=>a.map(x=>`<option value="${x}">${x}</option>`).join('');
+function setIf(el,v){if(document.activeElement!==el)el.value=v;}
+function buildConsole(){
+  let h='';
+  for(let i=1;i<=8;i++) h+=`<div class="strip" id="s${i}"><div class="nm" id="s${i}n">Input ${i}</div>
+   <select id="s${i}c" title="Which channels of the NDI source to use">${opts(CHANS)}</select>
+   <div class="mtr"><div class="m"><i id="s${i}ml"></i><b id="s${i}pl"></b></div><div class="m"><i id="s${i}mr"></i><b id="s${i}pr"></b></div>
+   <input type="range" class="fader" id="s${i}f" min="0" max="1" step="0.002"></div>
+   <div class="db" id="s${i}db">0.0 dB</div>
+   <input type="range" id="s${i}p" min="-1" max="1" step="0.05" style="width:92px" title="Balance">
+   <button class="btn sm" id="s${i}m">MUTE</button>
+   <div class="rt">M1<select id="s${i}r1">${opts(ROUTES)}</select></div>
+   <div class="rt">M2<select id="s${i}r2">${opts(ROUTES)}</select></div>
+   <div class="rt">Delay<input type="number" id="s${i}d" min="0" max="500" step="5">ms</div>
+   <div class="sub" id="s${i}u" style="margin:0"></div></div>`;
+  for(const m of [1,2]) h+=`<div class="strip mst" id="x${m}"><div class="nm">Mix ${m}</div>
+   <div class="mtr"><div class="m"><i id="x${m}ml"></i><b id="x${m}pl"></b></div><div class="m"><i id="x${m}mr"></i><b id="x${m}pr"></b></div>
+   <input type="range" class="fader" id="x${m}f" min="0" max="1" step="0.002"></div>
+   <div class="db" id="x${m}db">0.0 dB</div>
+   <button class="btn sm" id="x${m}m">MUTE</button>
+   <div class="rt">Delay<input type="number" id="x${m}d" min="0" max="500" step="5">ms</div>
+   <div class="sub" id="x${m}gr" style="margin:0"></div>
+   <div class="sub" id="x${m}g" style="margin:0"></div></div>`;
+  $('#console').innerHTML=h;
+  for(let i=1;i<=8;i++){
+    const send=o=>api('input/'+i,o).then(render);
+    const tg=throttle(g=>api('input/'+i,{gain:g}),60), tp=throttle(p=>api('input/'+i,{pan:p}),60);
+    $(`#s${i}f`).oninput=e=>{const g=posToGain(+e.target.value);$(`#s${i}db`).textContent=fmtDb(g);tg(g);};
+    $(`#s${i}p`).oninput=e=>tp(+e.target.value);
+    $(`#s${i}p`).ondblclick=e=>{e.target.value=0;send({pan:0});};
+    $(`#s${i}m`).onclick=()=>send({mute:'toggle'});
+    $(`#s${i}c`).onchange=e=>send({chan:e.target.value});
+    $(`#s${i}d`).onchange=e=>send({delayMs:+e.target.value});
+    for(const m of [1,2]) $(`#s${i}r${m}`).onchange=e=>send({route:{[m]:e.target.value}});
+  }
+  for(const m of [1,2]){
+    const tv=throttle(g=>api(`mix/${m}/audio`,{volume:g}),60);
+    $(`#x${m}f`).oninput=e=>{const g=posToGain(+e.target.value);$(`#x${m}db`).textContent=fmtDb(g);tv(g);};
+    $(`#x${m}m`).onclick=()=>api(`mix/${m}/audio`,{}).then(render);
+    $(`#x${m}d`).onchange=e=>api(`mix/${m}/audio`,{delayMs:+e.target.value}).then(render);
+  }
+  $('#alat').onchange=e=>api('audio',{latencyMs:+e.target.value}).then(render);
+}
+function renderAudio(s){
+  s.inputs.forEach((inp,k)=>{const i=k+1;
+    $(`#s${i}n`).textContent=inp.label;
+    setIf($(`#s${i}f`),gainToPos(inp.gain));
+    if(document.activeElement!==$(`#s${i}f`))$(`#s${i}db`).textContent=fmtDb(inp.gain);
+    setIf($(`#s${i}p`),inp.pan);setIf($(`#s${i}c`),inp.chan);setIf($(`#s${i}d`),inp.delayMs);
+    $(`#s${i}m`).classList.toggle('lit',inp.mute);
+    for(const m of [1,2])setIf($(`#s${i}r${m}`),inp.route[m]);
+    $(`#s${i}u`).textContent=inp.underruns?`${inp.underruns} underruns`:'';
+  });
+  s.mixes.forEach(mx=>{const m=mx.id;
+    setIf($(`#x${m}f`),gainToPos(mx.volume));
+    if(document.activeElement!==$(`#x${m}f`))$(`#x${m}db`).textContent=fmtDb(mx.volume);
+    $(`#x${m}m`).classList.toggle('lit',mx.mute);setIf($(`#x${m}d`),mx.delayMs);
+    $(`#x${m}g`).textContent=mx.cardUnderruns?`card: ${mx.cardUnderruns} underruns`:'';
+  });
+  setIf($('#alat'),s.audioLatencyMs);
+}
+function meter(bar,pk,lin,key){
+  const db=dbOf(lin),now=performance.now(),h=hold[key]||(hold[key]={v:-120,t:now});
+  h.v=Math.max(db,h.v-(now-h.t)/1000*20);h.t=now;
+  bar.style.height=Math.max(0,Math.min(100,(db+60)/0.6))+'%';
+  pk.style.bottom=Math.max(0,Math.min(100,(h.v+60)/0.6))+'%';
+  pk.style.background=h.v>-1?'#e5484d':'#fff';
+}
+function updateMeters(mt){
+  mt.inputs.forEach((p,k)=>{const i=k+1;meter($(`#s${i}ml`),$(`#s${i}pl`),p[0],'i'+i+'l');meter($(`#s${i}mr`),$(`#s${i}pr`),p[1],'i'+i+'r');});
+  mt.mixes.forEach((p,k)=>{const m=k+1;meter($(`#x${m}ml`),$(`#x${m}pl`),p[0],'x'+m+'l');meter($(`#x${m}mr`),$(`#x${m}pr`),p[1],'x'+m+'r');
+    $(`#x${m}gr`).textContent=p[2]<-0.1?`limiter ${p[2].toFixed(1)} dB`:'';});
+}
+buildConsole();
+setInterval(async()=>{if(!S||$('#audio').classList.contains('hide'))return;try{updateMeters(await api('meters'));}catch(e){}},80);
+
+// ---- tabs
+const TABS=[['t-mix','mixes'],['t-aud','audio'],['t-set','settings']];
+for(const [t,sec] of TABS)
+  $('#'+t).onclick=()=>{for(const [t2,s2] of TABS){$('#'+t2).classList.toggle('sel',t2===t);$('#'+s2).classList.toggle('hide',s2!==sec);}};
+
+// ---- polling
+function swap(img,url){const n=new Image();n.onload=()=>{img.src=n.src};n.src=url+'?t='+Date.now();}
+async function tick(){try{render(await api('state'));}catch(e){$('#conn').className='dot';$('#fmt').textContent='offline';}}
+setInterval(tick,300);tick().then(loadGraphics);
+setInterval(()=>{ if(!S)return;
+  if(!$('#mixes').classList.contains('hide')) for(const m of [1,2]){swap($(`#m${m}pgm`),`/api/thumb/pgm/${m}`);swap($(`#m${m}pvw`),`/api/thumb/pvw/${m}`);}
+  else if(!$('#settings').classList.contains('hide')) for(let i=1;i<=8;i++){const el=$('#th'+i);if(el)swap(el,`/api/thumb/in/${i}`);}
+},300);
+</script>
+</body>
+</html>
