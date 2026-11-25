@@ -1,12 +1,13 @@
 {
+  "type": "connection",
   "id": "minis-switcher",
-  "name": "minis-switcher",
+  "name": "Mini Switcher",
   "shortname": "switcher",
-  "description": "Control the Mini Switcher NDI video switcher (2 mixes, transitions, lower thirds)",
-  "version": "0.1.0",
+  "description": "Control the Mini Switcher NDI video switcher: two mixes, transitions, audio mixer, lower thirds, key and output format",
+  "version": "0.0.0",
   "license": "MIT",
-  "repository": "https://example.com/minis-switcher",
-  "bugs": "https://example.com/minis-switcher/issues",
+  "repository": "git+https://example.com/companion-module-minis-switcher.git",
+  "bugs": "https://example.com/companion-module-minis-switcher/issues",
   "maintainers": [{ "name": "Your Name", "email": "you@example.com" }],
   "legacyIds": [],
   "runtime": {
@@ -15,7 +16,7 @@
     "apiVersion": "0.0.0",
     "entrypoint": "../main.js"
   },
-  "manufacturer": "Custom",
-  "products": ["Mini Switcher"],
-  "keywords": ["video", "switcher", "NDI", "lower third"]
+  "manufacturer": "Mini Switcher",
+  "products": ["NDI video switcher"],
+  "keywords": ["video", "switcher", "NDI", "lower third", "audio"]
 }

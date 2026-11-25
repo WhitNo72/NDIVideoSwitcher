@@ -37,6 +37,7 @@ class LowerThird {
   LowerThird(const Format& fmt, const std::string& fontPath, const std::string& boldPath,
              const std::string& graphicsDir);
   void set(const nlohmann::json& j);  // partial update
+  void setFormat(const Format& fmt);  // output size changed: re-render for the new size
   nlohmann::json get();
   LTOverlay snapshot();
   int inputSlot() const { return input_; }  // 0 = built-in strap/PNG, 1..kSlots = a video input is the lower third

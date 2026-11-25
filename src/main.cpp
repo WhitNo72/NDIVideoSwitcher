@@ -51,15 +51,16 @@ int main(int argc, char** argv) {
     auto val = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
     if (a == "--port") port = std::atoi(val().c_str());
     else if (a == "--web") web = val();
-    else if (a == "--width") cfg.fmt.w = std::atoi(val().c_str());
-    else if (a == "--height") cfg.fmt.h = std::atoi(val().c_str());
-    else if (a == "--fps") setFps(cfg.fmt, std::atof(val().c_str()));
-    else if (a == "--name") cfg.ndiPrefix = val();
+    else if (a == "--width") { cfg.fmt.w = std::atoi(val().c_str()); cfg.fmtFromCli = true; }
+    else if (a == "--height") { cfg.fmt.h = std::atoi(val().c_str()); cfg.fmtFromCli = true; }
+    else if (a == "--fps") { setFps(cfg.fmt, std::atof(val().c_str())); cfg.fmtFromCli = true; }
+    else if (a == "--name") { cfg.ndiPrefix = val(); cfg.ndiFromCli = true; }
     else if (a == "--font") cfg.fontPath = val();
     else if (a == "--font-bold") cfg.fontBoldPath = val();
     else if (a == "--graphics") cfg.graphicsDir = val();
     else if (a == "--config") cfg.configPath = val();
     else if (a == "--decklink") {
+      cfg.cardFromCli = true;
       std::stringstream ss(val());
       std::string t;
       int k = 0;
@@ -113,7 +114,9 @@ int main(int argc, char** argv) {
       svr.Get("/api/state", [&](const httplib::Request&, httplib::Response& res) { reply(res, true); });
 
       svr.Get(R"(/api/thumb/(pgm|pvw|in)/(\d+))", [&](const httplib::Request& req, httplib::Response& res) {
-        auto jpg = sw.thumb(req.matches[1], std::stoi(req.matches[2]));
+        const int w = req.has_param("w") ? std::atoi(req.get_param_value("w").c_str()) : 320;
+        const int q = req.has_param("q") ? std::atoi(req.get_param_value("q").c_str()) : 60;
+        auto jpg = sw.thumb(req.matches[1], std::stoi(req.matches[2]), w, q);
         res.set_header("Cache-Control", "no-store");
         res.set_content(std::string(jpg.begin(), jpg.end()), "image/jpeg");
       });
@@ -171,6 +174,12 @@ int main(int argc, char** argv) {
         json b = body(req);
         if (b.contains("latencyMs")) sw.setAudioLatency(b["latencyMs"].get<int>());
         reply(res, true);
+      });
+
+      // POST /api/output  {"width","height","fps","ndiPrefix","decklink":[a,b]} (any subset). Restarts the outputs.
+      svr.Post("/api/output", [&](const httplib::Request& req, httplib::Response& res) {
+        bool ok = sw.setOutput(body(req));
+        reply(res, ok);
       });
 
       svr.set_mount_point("/", web);

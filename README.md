@@ -33,6 +33,24 @@ A small NDI video switcher in the spirit of the Vizrt Vizrt Mini S.
 
 In the **Inputs & Lower third** tab, set **Source** to the input that carries your graphics and press **Apply**. Then use **Show / Hide on Mix 1 / Mix 2** (or the LT button on each mix, or the Companion LT button) to put it on or take it off a mix. A video input is laid over the whole frame and fades in and out. If the source carries alpha (NDI BGRA, as sent by CasparCG, OBS with the DistroAV plugin, vMix and similar), only the graphic shows; a source without alpha is shown opaque, so it needs to be a key/fill feed. Audio from that input follows the lower third (set its route to `off` if you do not want it). Set Source back to **Built-in** to return to the text strap or PNG. The downstream key (DSK) is a separate layer, so you can run both at once.
 
+## Multiview
+
+`web/multiview.html` is a full-screen multiviewer meant for a monitor or TV on the computer's HDMI output (or any other screen). It draws on a fixed 1920x1080 canvas that scales to fit the screen, and shows:
+
+- both mix **programs** (large, with transition progress, LT / FTB / KEY / MUTE badges and a level meter), and both **previews**
+- all **8 inputs** with their labels and source names, a **tally border** (red = on program, or in a transition, green = on preview, amber = key or lower-third source), badges such as `PGM 1` or `PVW 2`, a NO SIGNAL overlay, and audio meters
+- a footer with the clock, the output format, the NDI names, the DeckLink card state and a connection light
+
+Open `http://localhost:8080/multiview.html` on that screen and press **F** (or double-click) for full screen. The mouse pointer hides itself after two seconds. To start it automatically on a chosen monitor, edit `launch-multiview.bat` (set `MV_X` to the left edge of that monitor in Windows' virtual desktop, for example `1920` for a monitor to the right of a 1920-wide main screen, or `0` for the main screen) and run it; it opens Edge or Chrome in kiosk mode. Press Alt+F4 to close it. First make sure Windows is using that HDMI output as an extended display (Win+P, Extend), not duplicate.
+
+Add options to the address: `?quality=low|normal|high` (default `normal`; use `low` on a slow PC or `high` for a sharper picture) and `?meters=0` to hide the meters. The page asks the switcher for JPEG previews, so it works from any PC on the network (use the switcher's IP address instead of `localhost`). The switcher reuses each encoded preview for every viewer, so extra screens cost very little.
+
+## Output settings
+
+Open the **Output** tab to change, while the program is running: resolution (720p, 1080p, 1440p, 4K UHD or a custom even size), frame rate (23.976 to 60), the NDI output name, and which DeckLink card drives each mix (or none). **Apply** restarts the two outputs for about a second; inputs stay connected and receivers pick the NDI sources up again by themselves. If the GPU cannot allocate the new size, the previous settings are restored and the reason is shown. The settings are saved in `switcher.json` and used at the next start. Command-line options (`--width`, `--height`, `--fps`, `--name`, `--decklink`) override the matching saved settings when you launch with them, so leave them off if you want the web UI to be in control.
+
+DeckLink output supports 1280x720, 1920x1080 and 3840x2160 at standard frame rates, and what a given card can really do depends on the card (a Mini Monitor HD is HD only). For any other size the mix runs NDI-only and the card shows "not running".
+
 ## Audio mixer
 
 Open the **Audio** tab. Every input has a channel strip, each mix has a master strip, and both have meters.
@@ -128,22 +146,28 @@ All POST bodies are JSON; every call returns the full state. Mixes are `1..2`, i
 | `POST /api/input/{slot}` | `{"label","source","fit":"fit"\|"fill"\|"stretch","gain":0..4,"pan":-1..1,"mute":true\|false\|"toggle","chan":"auto"\|"1"\|"2"\|"3-4"\|"5-6"\|"7-8","delayMs":0..500,"route":{"1":"afv"\|"on"\|"off","2":"afv"}}` |
 | `GET /api/meters` | audio peaks: `{"inputs":[[l,r]...],"mixes":[[l,r,limiterDb]...]}` (poll about 10 Hz) |
 | `POST /api/audio` | `{"latencyMs":40..500}` input jitter buffer |
+| `POST /api/output` | `{"width":1920,"height":1080,"fps":29.97,"ndiPrefix":"MINIS","decklink":[0,1]}` (any subset; restarts the outputs; 400 with `outputError` in the state if it fails) |
 | `GET /api/graphics` | list of PNG files |
 | `POST /api/graphic?name=lt.png` | raw PNG bytes in the body (upload) |
-| `GET /api/thumb/{pgm\|pvw\|in}/{n}` | JPEG thumbnail |
+| `GET /api/thumb/{pgm\|pvw\|in}/{n}?w=320&q=60` | JPEG preview, 16:9 letterboxed; `w` 64-1280 (width), `q` 20-95 (quality) |
 
 Quick test: `curl -X POST http://localhost:8080/api/mix/1/lt` toggles the lower third on mix 1.
 
 ## Bitfocus Companion
 
-The module is in `companion-module-minis-switcher/`.
+The module is in `companion-module-minis-switcher/`. It is written for the current module API (2.x) and runs on **Companion 5.x** (tested against the 5.1.3 API documentation; Companion 4.3 or newer also accepts it).
 
-1. Run `npm install` inside that folder.
-2. In Companion 3.x, set the **developer modules path** to the parent folder that contains `companion-module-minis-switcher`, then restart Companion.
-3. Add a connection of type **Mini Switcher**, enter the switcher's IP and port.
-4. Drag buttons from the generated presets (Program/Preview per input, CUT, AUTO, FTB, LT, DSK, MUTE, transition readout).
+1. Create a **developer folder**, for example `C:\companion-dev`, and copy the `companion-module-minis-switcher` folder **into it**, so you get `C:\companion-dev\companion-module-minis-switcher\companion\manifest.json`. The developer folder must contain the module folder, not be the module folder itself.
+2. Open a terminal in the module folder (`C:\companion-dev\companion-module-minis-switcher`) and run `npm install` (Node.js 22 or newer). This downloads the module library into `node_modules`; the module will not start without it.
+3. In the Companion **launcher window**, click the cog (Advanced Settings). Under **Developer**, press **Select** and choose your developer folder (`C:\companion-dev`), then switch **Enable Developer Modules** on. Close the window and launch the Companion GUI. Companion restarts the module by itself whenever you replace its files.
+4. In **Connections**, add a connection, search for **Mini Switcher**, and enter the IP address and port of the PC running `switcher.exe` (`127.0.0.1` and `8080` if it is the same PC). The connection turns green when the switcher answers.
+5. On the **Buttons** page, open the **Presets** tab and drag buttons onto the grid: Program and Preview per input, CUT, AUTO, FTB, LT, DSK, MUTE and a transition readout for each mix, plus a mute button for every input.
 
-Actions: program, preview, cut, auto, transition type/duration, fade to black, lower third on/off, set lower third text, set lower third source, set lower third graphic/mode, downstream key, mix mute/volume/delay, input mute/fader/route. Feedbacks: on program, on preview, transition running, FTB, lower third on, DSK on, mix muted, input muted, input route is, input has signal. Variables: `mixN_program`, `mixN_preview`, `mixN_transition`, `mixN_duration`, `inputN_label`.
+If the module does not appear, open the Companion log with debug switched on. The usual causes are a missing `node_modules` folder (step 2) and pointing the developer folder at the module folder itself.
+
+**Actions:** program, preview, CUT, AUTO, transition type/duration, fade to black, lower third show/hide, lower third text, source and PNG graphic, downstream key, mix mute/volume/delay, input mute/fader/route, and output resolution/frame rate. **Feedbacks:** on program, on preview, transition running, fade to black, lower third shown, key on, mix muted, input muted, input audio route, input has signal. **Variables:** `mixN_program`, `mixN_preview`, `mixN_transition`, `mixN_duration`, `inputN_label`.
+
+Most dropdowns can be switched to an expression in Companion 5, for example to choose the input from a local variable. Text fields for the lower third accept variables.
 
 Companion's **Generic HTTP** module also works against the REST endpoints above.
 

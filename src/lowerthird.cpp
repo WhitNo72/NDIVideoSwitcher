@@ -256,3 +256,9 @@ bool LowerThird::saveGraphic(const std::string& name, const std::string& data) {
   if (c_.graphic == name) dirty_ = true;  // reload if it is the active graphic
   return true;
 }
+
+void LowerThird::setFormat(const Format& f) {
+  std::lock_guard<std::mutex> l(m_);
+  fmt_ = f;
+  dirty_ = true;
+}

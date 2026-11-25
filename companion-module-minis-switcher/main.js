@@ -1,14 +1,23 @@
-import { InstanceBase, InstanceStatus, runEntrypoint, combineRgb } from '@companion-module/base'
+import { InstanceBase, InstanceStatus, combineRgb } from '@companion-module/base'
+
+// Mini Switcher module for Companion 5.x (module API 2.x).
 
 const MIXES = [1, 2]
 const INPUTS = [1, 2, 3, 4, 5, 6, 7, 8]
 const mixChoices = MIXES.map((id) => ({ id, label: `Mix ${id}` }))
 const inputChoices = [{ id: 0, label: 'Black' }, ...INPUTS.map((id) => ({ id, label: `Input ${id}` }))]
+const sourceChoices = inputChoices.filter((c) => c.id > 0)
 const onOff = [
 	{ id: 'toggle', label: 'Toggle' },
 	{ id: 'on', label: 'On' },
 	{ id: 'off', label: 'Off' },
 ]
+const routeChoices = [
+	{ id: 'afv', label: 'Follow video' },
+	{ id: 'on', label: 'Always on' },
+	{ id: 'off', label: 'Off' },
+]
+const FPS = [23.976, 24, 25, 29.97, 30, 50, 59.94, 60]
 
 const RED = combineRgb(229, 72, 77)
 const GREEN = combineRgb(48, 164, 108)
@@ -18,13 +27,38 @@ const WHITE = combineRgb(255, 255, 255)
 const BLACK = combineRgb(0, 0, 0)
 const GREY = combineRgb(37, 44, 54)
 
-const onBody = (v) => (v === 'toggle' ? {} : { on: v === 'on' })
+const FEEDBACK_IDS = ['program', 'preview', 'transition_active', 'ftb', 'lt', 'dsk', 'mute', 'in_mute', 'route_is', 'input_connected']
 
-class SwitcherInstance extends InstanceBase {
+// Option fields. Dropdowns that pick a keyword (toggle/on/off, route mode, ...) opt out of expression mode.
+const mixOpt = () => ({ type: 'dropdown', id: 'mix', label: 'Mix', default: 1, choices: mixChoices })
+const inputOpt = (choices = inputChoices) => ({ type: 'dropdown', id: 'input', label: 'Input', default: 1, choices })
+const stateOpt = () => ({
+	type: 'dropdown',
+	id: 'state',
+	label: 'State',
+	default: 'toggle',
+	choices: onOff,
+	disableAutoExpression: true,
+})
+const routeOpt = () => ({
+	type: 'dropdown',
+	id: 'mode',
+	label: 'Route',
+	default: 'afv',
+	choices: routeChoices,
+	disableAutoExpression: true,
+})
+
+const num = (v) => Number(v)
+const onBody = (v) => (v === 'toggle' ? {} : { on: v === 'on' })
+const toggleOrBool = (v) => (v === 'toggle' ? 'toggle' : v === 'on')
+
+export default class SwitcherInstance extends InstanceBase {
 	async init(config) {
 		this.config = config
 		this.state = null
-		this.connected = false
+		this.connected = null
+		this.lastKey = ''
 		this.updateStatus(InstanceStatus.Connecting)
 		this.setActions()
 		this.setFeedbacks()
@@ -39,12 +73,13 @@ class SwitcherInstance extends InstanceBase {
 
 	async configUpdated(config) {
 		this.config = config
+		this.lastKey = ''
 		this.startPolling()
 	}
 
 	getConfigFields() {
 		return [
-			{ type: 'textinput', id: 'host', label: 'Switcher IP / host', width: 8, default: '127.0.0.1' },
+			{ type: 'textinput', id: 'host', label: 'Switcher IP / host name', width: 8, default: '127.0.0.1' },
 			{ type: 'number', id: 'port', label: 'Port', width: 4, min: 1, max: 65535, default: 8080 },
 			{ type: 'number', id: 'poll', label: 'Poll interval (ms)', width: 4, min: 100, max: 5000, default: 250 },
 		]
@@ -60,7 +95,7 @@ class SwitcherInstance extends InstanceBase {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify(body ?? {}),
-				signal: AbortSignal.timeout(2000),
+				signal: AbortSignal.timeout(5000),
 			})
 			if (r.ok) this.applyState(await r.json())
 			else this.log('warn', `HTTP ${r.status} on ${path}`)
@@ -79,12 +114,12 @@ class SwitcherInstance extends InstanceBase {
 		try {
 			const r = await fetch(`${this.base()}/api/state`, { signal: AbortSignal.timeout(2000) })
 			this.applyState(await r.json())
-			if (!this.connected) {
+			if (this.connected !== true) {
 				this.connected = true
 				this.updateStatus(InstanceStatus.Ok)
 			}
 		} catch (e) {
-			if (this.connected || this.connected === null) {
+			if (this.connected !== false) {
 				this.connected = false
 				this.updateStatus(InstanceStatus.ConnectionFailure, e.message)
 			}
@@ -92,7 +127,11 @@ class SwitcherInstance extends InstanceBase {
 	}
 
 	applyState(s) {
+		if (!s || !s.mixes) return
 		this.state = s
+		const key = JSON.stringify(s)
+		if (key === this.lastKey) return // nothing changed
+		this.lastKey = key
 		const name = (i) => (i === 0 ? 'Black' : (s.inputs[i - 1]?.label ?? `Input ${i}`))
 		const v = {}
 		for (const m of s.mixes) {
@@ -103,7 +142,7 @@ class SwitcherInstance extends InstanceBase {
 		}
 		for (const i of s.inputs) v[`input${i.slot}_label`] = i.label
 		this.setVariableValues(v)
-		this.checkFeedbacks()
+		this.checkFeedbacks(...FEEDBACK_IDS)
 	}
 
 	mix(id) {
@@ -111,33 +150,31 @@ class SwitcherInstance extends InstanceBase {
 	}
 
 	setActions() {
-		const mixOpt = { type: 'dropdown', id: 'mix', label: 'Mix', default: 1, choices: mixChoices }
-		const inOpt = { type: 'dropdown', id: 'input', label: 'Input', default: 1, choices: inputChoices }
 		this.setActionDefinitions({
 			program: {
 				name: 'Program (hard cut to input)',
-				options: [mixOpt, inOpt],
-				callback: async (a) => this.call(`mix/${a.options.mix}/program`, { input: a.options.input }),
+				options: [mixOpt(), inputOpt()],
+				callback: async (a) => this.call(`mix/${num(a.options.mix)}/program`, { input: num(a.options.input) }),
 			},
 			preview: {
 				name: 'Preview input',
-				options: [mixOpt, inOpt],
-				callback: async (a) => this.call(`mix/${a.options.mix}/preview`, { input: a.options.input }),
+				options: [mixOpt(), inputOpt()],
+				callback: async (a) => this.call(`mix/${num(a.options.mix)}/preview`, { input: num(a.options.input) }),
 			},
 			cut: {
 				name: 'CUT (swap preview/program)',
-				options: [mixOpt],
-				callback: async (a) => this.call(`mix/${a.options.mix}/cut`),
+				options: [mixOpt()],
+				callback: async (a) => this.call(`mix/${num(a.options.mix)}/cut`),
 			},
 			auto: {
 				name: 'AUTO transition',
-				options: [mixOpt],
-				callback: async (a) => this.call(`mix/${a.options.mix}/auto`),
+				options: [mixOpt()],
+				callback: async (a) => this.call(`mix/${num(a.options.mix)}/auto`),
 			},
 			transition: {
 				name: 'Set transition type / duration',
 				options: [
-					mixOpt,
+					mixOpt(),
 					{
 						type: 'dropdown',
 						id: 'type',
@@ -147,26 +184,27 @@ class SwitcherInstance extends InstanceBase {
 							{ id: 'mix', label: 'Mix' },
 							{ id: 'wipe', label: 'Wipe' },
 						],
+						disableAutoExpression: true,
 					},
-					{ type: 'number', id: 'dur', label: 'Duration (ms)', default: 1000, min: 100, max: 10000 },
+					{ type: 'number', id: 'dur', label: 'Duration (ms)', default: 1000, min: 100, max: 10000, asInteger: true, clampValues: true },
 				],
 				callback: async (a) =>
-					this.call(`mix/${a.options.mix}/transition`, { type: a.options.type, durationMs: a.options.dur }),
+					this.call(`mix/${num(a.options.mix)}/transition`, { type: a.options.type, durationMs: num(a.options.dur) }),
 			},
 			ftb: {
 				name: 'Fade to black',
-				options: [mixOpt, { type: 'dropdown', id: 'state', label: 'State', default: 'toggle', choices: onOff }],
-				callback: async (a) => this.call(`mix/${a.options.mix}/ftb`, onBody(a.options.state)),
+				options: [mixOpt(), stateOpt()],
+				callback: async (a) => this.call(`mix/${num(a.options.mix)}/ftb`, onBody(a.options.state)),
 			},
 			lt: {
-				name: 'Lower third on/off',
-				options: [mixOpt, { type: 'dropdown', id: 'state', label: 'State', default: 'toggle', choices: onOff }],
-				callback: async (a) => this.call(`mix/${a.options.mix}/lt`, onBody(a.options.state)),
+				name: 'Lower third show / hide',
+				options: [mixOpt(), stateOpt()],
+				callback: async (a) => this.call(`mix/${num(a.options.mix)}/lt`, onBody(a.options.state)),
 			},
 			dsk: {
 				name: 'Downstream key (NDI input with alpha)',
 				options: [
-					mixOpt,
+					mixOpt(),
 					{
 						type: 'dropdown',
 						id: 'input',
@@ -174,71 +212,78 @@ class SwitcherInstance extends InstanceBase {
 						default: -1,
 						choices: [{ id: -1, label: '(keep current)' }, ...inputChoices],
 					},
-					{ type: 'dropdown', id: 'state', label: 'State', default: 'toggle', choices: onOff },
+					stateOpt(),
 				],
 				callback: async (a) => {
-					const body = { on: a.options.state === 'toggle' ? 'toggle' : a.options.state === 'on' }
-					if (Number(a.options.input) >= 0) body.input = Number(a.options.input)
-					return this.call(`mix/${a.options.mix}/dsk`, body)
+					const body = { on: toggleOrBool(a.options.state) }
+					if (num(a.options.input) >= 0) body.input = num(a.options.input)
+					return this.call(`mix/${num(a.options.mix)}/dsk`, body)
 				},
 			},
 			mute: {
 				name: 'Mix audio mute',
-				options: [mixOpt, { type: 'dropdown', id: 'state', label: 'State', default: 'toggle', choices: onOff }],
-				callback: async (a) =>
-					this.call(`mix/${a.options.mix}/audio`, {
-						mute: a.options.state === 'toggle' ? 'toggle' : a.options.state === 'on',
-					}),
+				options: [mixOpt(), stateOpt()],
+				callback: async (a) => this.call(`mix/${num(a.options.mix)}/audio`, { mute: toggleOrBool(a.options.state) }),
 			},
 			volume: {
 				name: 'Mix audio volume',
-				options: [mixOpt, { type: 'number', id: 'pct', label: 'Volume (%)', default: 100, min: 0, max: 200 }],
-				callback: async (a) => this.call(`mix/${a.options.mix}/audio`, { volume: a.options.pct / 100 }),
+				options: [mixOpt(), { type: 'number', id: 'pct', label: 'Volume (%)', default: 100, min: 0, max: 400, clampValues: true }],
+				callback: async (a) => this.call(`mix/${num(a.options.mix)}/audio`, { volume: num(a.options.pct) / 100 }),
+			},
+			mix_delay: {
+				name: 'Mix audio delay (ms)',
+				options: [mixOpt(), { type: 'number', id: 'ms', label: 'Delay (ms)', default: 0, min: 0, max: 500, asInteger: true, clampValues: true }],
+				callback: async (a) => this.call(`mix/${num(a.options.mix)}/audio`, { delayMs: num(a.options.ms) }),
 			},
 			in_mute: {
 				name: 'Input audio mute',
-				options: [
-					{ type: 'dropdown', id: 'input', label: 'Input', default: 1, choices: inputChoices.filter((c) => c.id > 0) },
-					{ type: 'dropdown', id: 'state', label: 'State', default: 'toggle', choices: onOff },
-				],
-				callback: async (a) =>
-					this.call(`input/${a.options.input}`, {
-						mute: a.options.state === 'toggle' ? 'toggle' : a.options.state === 'on',
-					}),
+				options: [inputOpt(sourceChoices), stateOpt()],
+				callback: async (a) => this.call(`input/${num(a.options.input)}`, { mute: toggleOrBool(a.options.state) }),
 			},
 			in_gain: {
 				name: 'Input audio fader',
 				options: [
-					{ type: 'dropdown', id: 'input', label: 'Input', default: 1, choices: inputChoices.filter((c) => c.id > 0) },
-					{ type: 'number', id: 'db', label: 'Level (dB, -60 = off)', default: 0, min: -60, max: 10 },
+					inputOpt(sourceChoices),
+					{ type: 'number', id: 'db', label: 'Level (dB, -60 = off)', default: 0, min: -60, max: 10, clampValues: true },
 				],
 				callback: async (a) =>
-					this.call(`input/${a.options.input}`, { gain: a.options.db <= -60 ? 0 : Math.pow(10, a.options.db / 20) }),
+					this.call(`input/${num(a.options.input)}`, { gain: num(a.options.db) <= -60 ? 0 : Math.pow(10, num(a.options.db) / 20) }),
 			},
 			route: {
 				name: 'Input audio route to mix',
+				options: [inputOpt(sourceChoices), mixOpt(), routeOpt()],
+				callback: async (a) =>
+					this.call(`input/${num(a.options.input)}`, { route: { [num(a.options.mix)]: a.options.mode } }),
+			},
+			output_format: {
+				name: 'Output resolution / frame rate (restarts the outputs)',
 				options: [
-					{ type: 'dropdown', id: 'input', label: 'Input', default: 1, choices: inputChoices.filter((c) => c.id > 0) },
-					mixOpt,
 					{
 						type: 'dropdown',
-						id: 'mode',
-						label: 'Route',
-						default: 'afv',
+						id: 'res',
+						label: 'Resolution',
+						default: '1920x1080',
 						choices: [
-							{ id: 'afv', label: 'Follow video' },
-							{ id: 'on', label: 'Always on' },
-							{ id: 'off', label: 'Off' },
+							{ id: '1280x720', label: '1280 x 720' },
+							{ id: '1920x1080', label: '1920 x 1080' },
+							{ id: '2560x1440', label: '2560 x 1440' },
+							{ id: '3840x2160', label: '3840 x 2160' },
 						],
+						disableAutoExpression: true,
+					},
+					{
+						type: 'dropdown',
+						id: 'fps',
+						label: 'Frame rate',
+						default: 29.97,
+						choices: FPS.map((f) => ({ id: f, label: `${f} fps` })),
+						disableAutoExpression: true,
 					},
 				],
-				callback: async (a) =>
-					this.call(`input/${a.options.input}`, { route: { [a.options.mix]: a.options.mode } }),
-			},
-			mix_delay: {
-				name: 'Mix audio delay (ms)',
-				options: [mixOpt, { type: 'number', id: 'ms', label: 'Delay (ms)', default: 0, min: 0, max: 500 }],
-				callback: async (a) => this.call(`mix/${a.options.mix}/audio`, { delayMs: a.options.ms }),
+				callback: async (a) => {
+					const [w, h] = String(a.options.res).split('x').map(Number)
+					return this.call('output', { width: w, height: h, fps: num(a.options.fps) })
+				},
 			},
 			lt_source: {
 				name: 'Lower third source (video input or built-in)',
@@ -248,21 +293,15 @@ class SwitcherInstance extends InstanceBase {
 						id: 'input',
 						label: 'Source',
 						default: 0,
-						choices: [{ id: 0, label: 'Built-in (text strap / PNG)' }, ...INPUTS.map((id) => ({ id, label: `Input ${id}` }))],
+						choices: [{ id: 0, label: 'Built-in (text strap / PNG)' }, ...sourceChoices],
 					},
 				],
-				callback: async (a) => this.call('lt', { input: Number(a.options.input) }),
+				callback: async (a) => this.call('lt', { input: num(a.options.input) }),
 			},
 			lt_graphic: {
 				name: 'Set lower third graphic (PNG) / mode',
 				options: [
-					{
-						type: 'textinput',
-						id: 'graphic',
-						label: 'PNG file name (empty = built-in text strap)',
-						default: '',
-						useVariables: true,
-					},
+					{ type: 'textinput', id: 'graphic', label: 'PNG file name (empty = built-in text strap)', default: '', useVariables: true },
 					{
 						type: 'dropdown',
 						id: 'mode',
@@ -272,10 +311,11 @@ class SwitcherInstance extends InstanceBase {
 							{ id: 'strap', label: 'Strap (slides in)' },
 							{ id: 'fullscreen', label: 'Full screen (fades)' },
 						],
+						disableAutoExpression: true,
 					},
 				],
-				callback: async (a, ctx) =>
-					this.call('lt', { graphic: await ctx.parseVariablesInString(a.options.graphic), mode: a.options.mode }),
+				// variables in the text field are expanded by Companion before the callback runs
+				callback: async (a) => this.call('lt', { graphic: String(a.options.graphic), mode: a.options.mode }),
 			},
 			lt_text: {
 				name: 'Set lower third text',
@@ -283,165 +323,142 @@ class SwitcherInstance extends InstanceBase {
 					{ type: 'textinput', id: 'line1', label: 'Line 1', default: '', useVariables: true },
 					{ type: 'textinput', id: 'line2', label: 'Line 2', default: '', useVariables: true },
 				],
-				callback: async (a, ctx) =>
-					this.call('lt', {
-						line1: await ctx.parseVariablesInString(a.options.line1),
-						line2: await ctx.parseVariablesInString(a.options.line2),
-					}),
+				callback: async (a) => this.call('lt', { line1: String(a.options.line1), line2: String(a.options.line2) }),
 			},
 		})
 	}
 
 	setFeedbacks() {
-		const mixOpt = { type: 'dropdown', id: 'mix', label: 'Mix', default: 1, choices: mixChoices }
-		const inOpt = { type: 'dropdown', id: 'input', label: 'Input', default: 1, choices: inputChoices }
 		this.setFeedbackDefinitions({
 			program: {
 				type: 'boolean',
 				name: 'Input is on program',
 				defaultStyle: { bgcolor: RED, color: WHITE },
-				options: [mixOpt, inOpt],
-				callback: (f) => this.mix(f.options.mix)?.program === Number(f.options.input),
+				options: [mixOpt(), inputOpt()],
+				callback: (f) => this.mix(f.options.mix)?.program === num(f.options.input),
 			},
 			preview: {
 				type: 'boolean',
 				name: 'Input is on preview',
 				defaultStyle: { bgcolor: GREEN, color: WHITE },
-				options: [mixOpt, inOpt],
-				callback: (f) => this.mix(f.options.mix)?.preview === Number(f.options.input),
+				options: [mixOpt(), inputOpt()],
+				callback: (f) => this.mix(f.options.mix)?.preview === num(f.options.input),
 			},
 			transition_active: {
 				type: 'boolean',
 				name: 'Transition running',
 				defaultStyle: { bgcolor: BLUE, color: WHITE },
-				options: [mixOpt],
+				options: [mixOpt()],
 				callback: (f) => !!this.mix(f.options.mix)?.transition.active,
 			},
 			ftb: {
 				type: 'boolean',
 				name: 'Fade to black active',
 				defaultStyle: { bgcolor: RED, color: WHITE },
-				options: [mixOpt],
+				options: [mixOpt()],
 				callback: (f) => !!this.mix(f.options.mix)?.ftb,
 			},
 			lt: {
 				type: 'boolean',
-				name: 'Lower third on',
+				name: 'Lower third shown',
 				defaultStyle: { bgcolor: AMBER, color: WHITE },
-				options: [mixOpt],
+				options: [mixOpt()],
 				callback: (f) => !!this.mix(f.options.mix)?.lt,
-			},
-			mute: {
-				type: 'boolean',
-				name: 'Mix audio muted',
-				defaultStyle: { bgcolor: RED, color: WHITE },
-				options: [mixOpt],
-				callback: (f) => !!this.mix(f.options.mix)?.mute,
 			},
 			dsk: {
 				type: 'boolean',
 				name: 'Downstream key on',
 				defaultStyle: { bgcolor: AMBER, color: WHITE },
-				options: [mixOpt],
+				options: [mixOpt()],
 				callback: (f) => !!this.mix(f.options.mix)?.dsk?.on,
+			},
+			mute: {
+				type: 'boolean',
+				name: 'Mix audio muted',
+				defaultStyle: { bgcolor: RED, color: WHITE },
+				options: [mixOpt()],
+				callback: (f) => !!this.mix(f.options.mix)?.mute,
 			},
 			in_mute: {
 				type: 'boolean',
 				name: 'Input audio muted',
 				defaultStyle: { bgcolor: RED, color: WHITE },
-				options: [
-					{ type: 'dropdown', id: 'input', label: 'Input', default: 1, choices: inputChoices.filter((c) => c.id > 0) },
-				],
-				callback: (f) => !!this.state?.inputs?.[Number(f.options.input) - 1]?.mute,
+				options: [inputOpt(sourceChoices)],
+				callback: (f) => !!this.state?.inputs?.[num(f.options.input) - 1]?.mute,
 			},
 			route_is: {
 				type: 'boolean',
 				name: 'Input audio route is',
 				defaultStyle: { bgcolor: GREEN, color: WHITE },
-				options: [
-					{ type: 'dropdown', id: 'input', label: 'Input', default: 1, choices: inputChoices.filter((c) => c.id > 0) },
-					mixOpt,
-					{
-						type: 'dropdown',
-						id: 'mode',
-						label: 'Route',
-						default: 'on',
-						choices: [
-							{ id: 'afv', label: 'Follow video' },
-							{ id: 'on', label: 'Always on' },
-							{ id: 'off', label: 'Off' },
-						],
-					},
-				],
-				callback: (f) =>
-					this.state?.inputs?.[Number(f.options.input) - 1]?.route?.[String(f.options.mix)] === f.options.mode,
+				options: [{ ...inputOpt(sourceChoices) }, mixOpt(), { ...routeOpt(), default: 'on' }],
+				callback: (f) => this.state?.inputs?.[num(f.options.input) - 1]?.route?.[String(num(f.options.mix))] === f.options.mode,
 			},
 			input_connected: {
 				type: 'boolean',
 				name: 'Input has signal',
 				defaultStyle: { bgcolor: combineRgb(0, 80, 40), color: WHITE },
-				options: [inOpt],
-				callback: (f) => !!this.state?.inputs?.[Number(f.options.input) - 1]?.connected,
+				options: [inputOpt(sourceChoices)],
+				callback: (f) => !!this.state?.inputs?.[num(f.options.input) - 1]?.connected,
 			},
 		})
 	}
 
 	setVariables() {
-		const defs = []
+		const defs = {}
 		for (const m of MIXES) {
-			defs.push({ variableId: `mix${m}_program`, name: `Mix ${m} program source` })
-			defs.push({ variableId: `mix${m}_preview`, name: `Mix ${m} preview source` })
-			defs.push({ variableId: `mix${m}_transition`, name: `Mix ${m} transition type` })
-			defs.push({ variableId: `mix${m}_duration`, name: `Mix ${m} transition duration (ms)` })
+			defs[`mix${m}_program`] = { name: `Mix ${m} program source` }
+			defs[`mix${m}_preview`] = { name: `Mix ${m} preview source` }
+			defs[`mix${m}_transition`] = { name: `Mix ${m} transition type` }
+			defs[`mix${m}_duration`] = { name: `Mix ${m} transition duration (ms)` }
 		}
-		for (const i of INPUTS) defs.push({ variableId: `input${i}_label`, name: `Input ${i} label` })
+		for (const i of INPUTS) defs[`input${i}_label`] = { name: `Input ${i} label` }
 		this.setVariableDefinitions(defs)
 	}
 
 	setPresets() {
-		const p = {}
-		const btn = (category, name, text, actionId, options, feedbacks, bg = GREY) => ({
-			type: 'button',
-			category,
+		const presets = {}
+		const sections = []
+		const btn = (name, text, actionId, options, feedbacks, bgcolor = GREY) => ({
+			type: 'simple',
 			name,
-			style: { text, size: '14', color: WHITE, bgcolor: bg },
+			style: { text, size: '14', color: WHITE, bgcolor },
 			steps: [{ down: [{ actionId, options }], up: [] }],
 			feedbacks,
 		})
+		const label = (i) => `$(${this.label}:input${i}_label)`
+
 		for (const m of MIXES) {
+			const pgm = []
+			const pvw = []
+			const ctl = []
 			for (const i of INPUTS) {
-				const label = `$(${this.label}:input${i}_label)`
-				p[`pgm_${m}_${i}`] = btn(`Mix ${m} Program`, `M${m} PGM ${i}`, label, 'program', { mix: m, input: i }, [
+				presets[`pgm_${m}_${i}`] = btn(`M${m} PGM ${i}`, label(i), 'program', { mix: m, input: i }, [
 					{ feedbackId: 'program', options: { mix: m, input: i }, style: { bgcolor: RED, color: WHITE } },
 				])
-				p[`pvw_${m}_${i}`] = btn(`Mix ${m} Preview`, `M${m} PVW ${i}`, label, 'preview', { mix: m, input: i }, [
+				presets[`pvw_${m}_${i}`] = btn(`M${m} PVW ${i}`, label(i), 'preview', { mix: m, input: i }, [
 					{ feedbackId: 'preview', options: { mix: m, input: i }, style: { bgcolor: GREEN, color: WHITE } },
 				])
+				pgm.push(`pgm_${m}_${i}`)
+				pvw.push(`pvw_${m}_${i}`)
 			}
-			p[`cut_${m}`] = btn(`Mix ${m} Control`, `M${m} CUT`, `CUT\\nMIX ${m}`, 'cut', { mix: m }, [], RED)
-			p[`auto_${m}`] = btn(`Mix ${m} Control`, `M${m} AUTO`, `AUTO\\nMIX ${m}`, 'auto', { mix: m }, [
+			presets[`cut_${m}`] = btn(`M${m} CUT`, `CUT\\nMIX ${m}`, 'cut', { mix: m }, [], RED)
+			presets[`auto_${m}`] = btn(`M${m} AUTO`, `AUTO\\nMIX ${m}`, 'auto', { mix: m }, [
 				{ feedbackId: 'transition_active', options: { mix: m }, style: { bgcolor: BLUE, color: WHITE } },
 			])
-			p[`ftb_${m}`] = btn(`Mix ${m} Control`, `M${m} FTB`, `FTB\\nMIX ${m}`, 'ftb', { mix: m, state: 'toggle' }, [
+			presets[`ftb_${m}`] = btn(`M${m} FTB`, `FTB\\nMIX ${m}`, 'ftb', { mix: m, state: 'toggle' }, [
 				{ feedbackId: 'ftb', options: { mix: m }, style: { bgcolor: RED, color: WHITE } },
 			])
-			p[`lt_${m}`] = btn(`Mix ${m} Control`, `M${m} LT`, `LT\\nMIX ${m}`, 'lt', { mix: m, state: 'toggle' }, [
+			presets[`lt_${m}`] = btn(`M${m} LT`, `LT\\nMIX ${m}`, 'lt', { mix: m, state: 'toggle' }, [
 				{ feedbackId: 'lt', options: { mix: m }, style: { bgcolor: AMBER, color: WHITE } },
 			])
-			p[`dsk_${m}`] = btn(`Mix ${m} Control`, `M${m} DSK`, `DSK\\nMIX ${m}`, 'dsk', { mix: m, input: -1, state: 'toggle' }, [
+			presets[`dsk_${m}`] = btn(`M${m} DSK`, `DSK\\nMIX ${m}`, 'dsk', { mix: m, input: -1, state: 'toggle' }, [
 				{ feedbackId: 'dsk', options: { mix: m }, style: { bgcolor: AMBER, color: WHITE } },
 			])
-			p[`mute_${m}`] = btn(`Mix ${m} Control`, `M${m} MUTE`, `MUTE\\nMIX ${m}`, 'mute', { mix: m, state: 'toggle' }, [
+			presets[`mute_${m}`] = btn(`M${m} MUTE`, `MUTE\\nMIX ${m}`, 'mute', { mix: m, state: 'toggle' }, [
 				{ feedbackId: 'mute', options: { mix: m }, style: { bgcolor: RED, color: WHITE } },
 			])
-			if (m === 1)
-				for (const i of INPUTS)
-					p[`inmute_${i}`] = btn('Input audio', `Input ${i} mute`, `MUTE\\n$(${this.label}:input${i}_label)`, 'in_mute', { input: i, state: 'toggle' }, [
-						{ feedbackId: 'in_mute', options: { input: i }, style: { bgcolor: RED, color: WHITE } },
-					])
-			p[`dur_${m}`] = {
-				type: 'button',
-				category: `Mix ${m} Control`,
+			presets[`dur_${m}`] = {
+				type: 'simple',
 				name: `M${m} transition readout`,
 				style: {
 					text: `$(${this.label}:mix${m}_transition)\\n$(${this.label}:mix${m}_duration)ms`,
@@ -449,12 +466,36 @@ class SwitcherInstance extends InstanceBase {
 					color: WHITE,
 					bgcolor: BLACK,
 				},
-				steps: [],
+				steps: [{ down: [], up: [] }],
 				feedbacks: [],
 			}
+			ctl.push(`cut_${m}`, `auto_${m}`, `ftb_${m}`, `lt_${m}`, `dsk_${m}`, `mute_${m}`, `dur_${m}`)
+			sections.push({
+				id: `mix${m}`,
+				name: `Mix ${m}`,
+				definitions: [
+					{ id: `mix${m}-pgm`, type: 'simple', name: 'Program', presets: pgm },
+					{ id: `mix${m}-pvw`, type: 'simple', name: 'Preview', presets: pvw },
+					{ id: `mix${m}-ctl`, type: 'simple', name: 'Control', presets: ctl },
+				],
+			})
 		}
-		this.setPresetDefinitions(p)
+
+		const inMute = []
+		for (const i of INPUTS) {
+			presets[`inmute_${i}`] = btn(`Input ${i} mute`, `MUTE\\n${label(i)}`, 'in_mute', { input: i, state: 'toggle' }, [
+				{ feedbackId: 'in_mute', options: { input: i }, style: { bgcolor: RED, color: WHITE } },
+			])
+			inMute.push(`inmute_${i}`)
+		}
+		sections.push({
+			id: 'input-audio',
+			name: 'Input audio',
+			definitions: [{ id: 'input-audio-mute', type: 'simple', name: 'Mute', presets: inMute }],
+		})
+
+		this.setPresetDefinitions(sections, presets)
 	}
 }
 
-runEntrypoint(SwitcherInstance, [])
+export const UpgradeScripts = []

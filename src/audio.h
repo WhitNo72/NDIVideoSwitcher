@@ -190,6 +190,12 @@ class AudioFifo {
     }
   }
 
+  void clear() {
+    std::lock_guard<std::mutex> g(m_);
+    q_.clear();
+    underruns = 0;
+  }
+
   // Pops n stereo frames (interleaved). Pads with silence if short.
   void pop(float* out, int n) {
     std::lock_guard<std::mutex> g(m_);

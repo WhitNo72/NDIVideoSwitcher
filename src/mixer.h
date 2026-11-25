@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -25,6 +26,7 @@ struct SwitcherConfig {
   std::string fontBoldPath = "C:/Windows/Fonts/segoeuib.ttf";
   std::string graphicsDir = "graphics";
   std::array<int, kMixes> decklink{0, 1};  // DeckLink device index per mix, -1 = off
+  bool fmtFromCli = false, ndiFromCli = false, cardFromCli = false;  // command-line values override saved settings
 };
 
 // Inputs are addressed 1..kSlots, 0 = black. Mixes are addressed 1..kMixes.
@@ -34,7 +36,10 @@ class Switcher {
   explicit Switcher(const SwitcherConfig& cfg);
   ~Switcher();
   void start();
-  bool gpuOk() const { return gpu_.ok(); }
+  // Change resolution / frame rate / NDI name / DeckLink devices at run time. Restarts the outputs (~1 s).
+  // Any subset of {"width","height","fps","ndiPrefix","decklink":[a,b]}. On failure the old settings are restored.
+  bool setOutput(const nlohmann::json& j);
+  bool gpuOk() const { return gpuOk_; }
 
   nlohmann::json state();
   bool setPreview(int mix, int input);
@@ -53,7 +58,8 @@ class Switcher {
   std::vector<std::string> graphics() { return lt_.graphics(); }
   bool saveGraphic(const std::string& name, const std::string& data) { return lt_.saveGraphic(name, data); }
 
-  std::vector<uint8_t> thumb(const std::string& kind, int idx);  // JPEG; kind: pgm|pvw|in
+  // JPEG preview, 16:9 with the source letterboxed. kind: pgm|pvw|in. width 64..1280, quality 20..95.
+  std::vector<uint8_t> thumb(const std::string& kind, int idx, int width = 320, int quality = 60);
   FramePtr mixOutput(int mix0);                                  // 0-based
 
  private:
@@ -102,6 +108,8 @@ class Switcher {
   FramePtr inputFrame(int input);
   void mixLoop(int m);
   void signalTick(int m);
+  void startPipeline();
+  void stopPipeline();
   void save();
   void load();
   bool validMix(int m) const { return m >= 1 && m <= kMixes; }
@@ -110,11 +118,21 @@ class Switcher {
   std::array<Slot, kSlots> slots_;
   std::array<Mix, kMixes> mixes_;
   LowerThird lt_;
-  Gpu gpu_;
+  std::unique_ptr<Gpu> gpu_;
+  std::atomic<bool> gpuOk_{false};
+  std::mutex reconfMu_;
+  mutable std::mutex fmtMu_;  // guards cfg_.fmt / ndiPrefix / decklink / outputError_ while they can change
+  std::string outputError_;
   std::unique_ptr<NdiFinder> finder_;
   std::vector<std::unique_ptr<DeckLinkOutput>> decklink_;
   std::atomic<bool> running_{false};
   std::mutex cfgMu_;
+  struct ThumbEntry {
+    uint64_t id = 0;  // frame id the JPEG was made from
+    std::vector<uint8_t> jpg;
+  };
+  std::mutex thumbMu_;
+  std::map<std::string, ThumbEntry> thumbCache_;
   std::atomic<int> audioLatencyMs_{100};
   std::array<std::atomic<float>, kSlots> inPeakL, inPeakR;
 };

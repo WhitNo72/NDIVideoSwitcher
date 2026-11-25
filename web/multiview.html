@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mini Switcher Multiview</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;cursor:none;font-family:"Segoe UI",system-ui,sans-serif;color:#fff}
+body.cur{cursor:default}
+#stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;background:#0b0d10}
+.tile{position:absolute;box-sizing:border-box;background:#000;border:4px solid #2a313b;overflow:hidden}
+.tile canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
+.tile.pgm{border-color:#e5484d}
+.tile.pvw{border-color:#30a46c}
+.tile.t-red{border-color:#e5484d}
+.tile.t-green{border-color:#30a46c}
+.tile.t-amber{border-color:#e0a000}
+.tile.off canvas{opacity:.2}
+.lbl{position:absolute;left:0;top:0;padding:3px 12px;background:rgba(0,0,0,.65);font-weight:600;font-size:26px;max-width:72%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile.big .lbl{font-size:30px}
+.sub{position:absolute;left:0;bottom:0;padding:2px 10px;background:rgba(0,0,0,.6);font-size:16px;color:#c9d1db;max-width:78%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.badges{position:absolute;right:34px;top:6px;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:70%}
+.bdg{padding:1px 9px;border-radius:4px;font-weight:700;font-size:18px;background:#444}
+.bdg.r{background:#e5484d}.bdg.g{background:#30a46c}.bdg.a{background:#c98a00}.bdg.b{background:#3e63dd}
+.nosig{position:absolute;left:0;top:0;right:0;bottom:0;display:none;align-items:center;justify-content:center;font-size:34px;font-weight:700;color:#e5484d;letter-spacing:.08em}
+.tile.off .nosig{display:flex}
+.mt{position:absolute;right:6px;top:40px;bottom:30px;display:flex;gap:3px}
+.nometers .mt{display:none}
+.m{position:relative;width:9px;background:linear-gradient(to top,#30a46c 0,#30a46c 68%,#d9a400 83%,#e5484d 100%);border-radius:2px;overflow:hidden}
+.m i{position:absolute;left:0;right:0;top:0;height:100%;background:#0b0e12}
+.m b{position:absolute;left:0;right:0;height:2px;bottom:0;background:#fff}
+.bar{position:absolute;left:0;bottom:0;height:6px;width:0;background:#3e63dd}
+#foot{position:absolute;left:16px;right:16px;top:999px;height:65px;display:flex;align-items:center;justify-content:space-between;font-size:24px;color:#c9d1db;border-top:1px solid #2a313b}
+#foot .big{font-size:40px;font-weight:600;color:#fff;font-variant-numeric:tabular-nums}
+#foot .mid{display:flex;gap:28px;font-size:20px}
+#foot .mid span.bad{color:#e5484d}
+#dot{display:inline-block;width:14px;height:14px;border-radius:50%;background:#555;margin-right:10px}
+#dot.on{background:#30a46c}
+#off{position:absolute;left:0;right:0;top:470px;text-align:center;font-size:60px;font-weight:700;color:#e5484d;display:none;text-shadow:0 0 12px #000}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="foot">
+    <div class="big" id="clock">--:--:--</div>
+    <div class="mid"><span id="fmt">-</span><span id="m1i">-</span><span id="m2i">-</span></div>
+    <div><span id="dot"></span><span id="conn">connecting</span></div>
+  </div>
+  <div id="off">SWITCHER OFFLINE</div>
+</div>
+<script>
+const $=(s,r=document)=>r.querySelector(s);
+const stage=$('#stage');
+const params=new URLSearchParams(location.search);
+// picture size / frame rate of each kind of tile, by quality
+const Q={low:{pgm:480,pvw:320,inp:320,fp:8,fv:6,fi:3,q:60},
+         normal:{pgm:768,pvw:352,inp:480,fp:15,fv:10,fi:5,q:70},
+         high:{pgm:1024,pvw:480,inp:640,fp:25,fv:15,fi:8,q:78}};
+const qn=Q[params.get('quality')]||Q.normal;
+if(params.get('meters')==='0')stage.classList.add('nometers');
+
+// ---- fit the 1920x1080 stage to any window / display
+function fitStage(){const s=Math.min(innerWidth/1920,innerHeight/1080);
+  stage.style.transform=`translate(${(innerWidth-1920*s)/2}px,${(innerHeight-1080*s)/2}px) scale(${s})`;}
+addEventListener('resize',fitStage);fitStage();
+let curT;addEventListener('mousemove',()=>{document.body.classList.add('cur');clearTimeout(curT);
+  curT=setTimeout(()=>document.body.classList.remove('cur'),2000);});
+function toggleFs(){if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen().catch(()=>{});}
+addEventListener('dblclick',toggleFs);
+addEventListener('keydown',e=>{if(e.key==='f'||e.key==='F')toggleFs();});
+
+// ---- tiles
+const T=[];
+function addTile(o){
+  const el=document.createElement('div');el.className='tile '+o.cls;
+  el.style.cssText=`left:${o.x}px;top:${o.y}px;width:${o.w}px;height:${o.h}px`;
+  const cv=document.createElement('canvas');cv.width=o.tw;cv.height=Math.round(o.tw*9/16/2)*2;
+  el.appendChild(cv);
+  el.insertAdjacentHTML('beforeend','<div class="lbl"></div><div class="badges"></div><div class="sub"></div><div class="nosig">NO SIGNAL</div>'+
+    (o.meters?'<div class="mt"><div class="m"><i></i><b></b></div><div class="m"><i></i><b></b></div></div>':'')+'<div class="bar"></div>');
+  stage.appendChild(el);
+  const t={el,cv,ctx:cv.getContext('2d'),kind:o.kind,idx:o.idx,tw:o.tw,fps:o.fps,
+    lbl:$('.lbl',el),sub:$('.sub',el),badges:$('.badges',el),bar:$('.bar',el),m:[...el.querySelectorAll('.m')]};
+  T.push(t);return t;
+}
+// layout on the 1920x1080 stage: two programs with the previews between them, 8 inputs below
+const PGM=[1,2].map(m=>addTile({cls:'pgm big',x:m===1?16:1144,y:16,w:760,h:427,kind:'pgm',idx:m,tw:qn.pgm,fps:qn.fp,meters:true}));
+const PVW=[1,2].map(m=>addTile({cls:'pvw',x:788,y:m===1?30:235,w:344,h:193,kind:'pvw',idx:m,tw:qn.pvw,fps:qn.fv}));
+const INP=[];
+for(let i=1;i<=8;i++){const c=(i-1)%4,r=Math.floor((i-1)/4);
+  INP.push(addTile({cls:'inp',x:16+c*475,y:455+r*272,w:463,h:260,kind:'in',idx:i,tw:qn.inp,fps:qn.fi,meters:true}));}
+
+// ---- pictures: each tile fetches its own JPEG as fast as its frame rate allows, one request at a time
+async function pump(t){
+  for(;;){
+    const t0=performance.now();
+    if(!document.hidden){
+      try{
+        const r=await fetch(`/api/thumb/${t.kind}/${t.idx}?w=${t.tw}&q=${qn.q}&t=${Date.now()}`,{cache:'no-store'});
+        if(r.ok){const bm=await createImageBitmap(await r.blob());t.ctx.drawImage(bm,0,0,t.cv.width,t.cv.height);bm.close();}
+      }catch(e){}
+    }
+    await new Promise(r=>setTimeout(r,Math.max(15,1000/t.fps-(performance.now()-t0))));
+  }
+}
+T.forEach(pump);
+
+// ---- state: labels, tally, badges, footer
+function setBadges(t,list){
+  const key=list.map(b=>b[0]+b[1]).join('|');
+  if(t.bkey===key)return;t.bkey=key;
+  t.badges.innerHTML=list.map(b=>`<span class="bdg ${b[1]}">${b[0]}</span>`).join('');
+}
+function setText(el,v){if(el.textContent!==v)el.textContent=v;}
+function render(s){
+  const name=i=>i===0?'BLACK':(s.inputs[i-1]?.label||'Input '+i);
+  PGM.forEach((t,k)=>{const mx=s.mixes[k],b=[];
+    if(mx.transition.active)b.push(['TRANSITION','b']);
+    if(mx.ftb)b.push(['FTB','r']);
+    if(mx.lt)b.push(['LT','a']);
+    if(mx.dsk.on)b.push(['KEY','a']);
+    if(mx.mute)b.push(['MUTED','r']);
+    setBadges(t,b);
+    setText(t.lbl,`MIX ${mx.id}  PGM  ${name(mx.program)}`);
+    setText(t.sub,mx.ndiName);
+    t.bar.style.width=(mx.transition.active?mx.transition.progress*100:0)+'%';
+  });
+  PVW.forEach((t,k)=>{const mx=s.mixes[k];
+    setText(t.lbl,`MIX ${mx.id}  PVW  ${name(mx.preview)}`);
+  });
+  INP.forEach((t,k)=>{const inp=s.inputs[k],i=k+1,b=[];let tally='';
+    s.mixes.forEach(mx=>{
+      const onAir=mx.program===i||(mx.transition.active&&mx.preview===i);
+      if(onAir){b.push([`PGM ${mx.id}`,'r']);tally='red';}
+      else if(mx.preview===i){b.push([`PVW ${mx.id}`,'g']);if(!tally)tally='green';}
+      if(mx.dsk.on&&mx.dsk.input===i){b.push([`KEY ${mx.id}`,'a']);if(tally!=='red')tally='amber';}
+      if(mx.lt&&s.lt.input===i){b.push([`LT ${mx.id}`,'a']);if(tally!=='red')tally='amber';}
+    });
+    if(inp.mute)b.push(['MUTE','b']);
+    if(inp.alpha)b.push(['ALPHA','b']);
+    setBadges(t,b);
+    t.el.classList.toggle('t-red',tally==='red');
+    t.el.classList.toggle('t-green',tally==='green');
+    t.el.classList.toggle('t-amber',tally==='amber');
+    t.el.classList.toggle('off',!inp.connected);
+    setText(t.lbl,`${i}  ${inp.label}`);
+    setText(t.sub,inp.source||'(no source assigned)');
+  });
+  setText($('#fmt'),`${s.format.w}x${s.format.h} @ ${(s.format.fpsN/s.format.fpsD).toFixed(2)}`);
+  s.mixes.forEach(mx=>{
+    const el=$('#m'+mx.id+'i');
+    const card=mx.decklink>=0?(mx.cardClock?`card ${mx.decklink} locked`:`card ${mx.decklink} NOT RUNNING`):'NDI only';
+    setText(el,`MIX ${mx.id}: ${mx.ndiName} / ${card}`);
+    el.classList.toggle('bad',mx.decklink>=0&&!mx.cardClock);
+  });
+}
+function setConn(ok){
+  $('#dot').classList.toggle('on',ok);setText($('#conn'),ok?'connected':'no connection');
+  $('#off').style.display=ok?'none':'block';
+}
+async function pollState(){
+  try{const r=await fetch('/api/state',{cache:'no-store'});render(await r.json());setConn(true);}
+  catch(e){setConn(false);}
+  setTimeout(pollState,250);
+}
+pollState();
+
+// ---- audio meters
+const hold={};
+function meter(el,lin,key){
+  const db=lin>1e-5?20*Math.log10(lin):-120,now=performance.now(),h=hold[key]||(hold[key]={v:-120,t:now});
+  h.v=Math.max(db,h.v-(now-h.t)/1000*20);h.t=now;
+  $('i',el).style.height=(100-Math.max(0,Math.min(100,(db+60)/0.6)))+'%';
+  const pk=$('b',el);pk.style.bottom=Math.max(0,Math.min(100,(h.v+60)/0.6))+'%';
+  pk.style.background=h.v>-1?'#e5484d':'#fff';
+}
+async function pollMeters(){
+  if(!stage.classList.contains('nometers')){
+    try{
+      const r=await fetch('/api/meters',{cache:'no-store'}),mt=await r.json();
+      INP.forEach((t,k)=>{const p=mt.inputs[k];meter(t.m[0],p[0],'i'+k+'l');meter(t.m[1],p[1],'i'+k+'r');});
+      PGM.forEach((t,k)=>{const p=mt.mixes[k];meter(t.m[0],p[0],'p'+k+'l');meter(t.m[1],p[1],'p'+k+'r');});
+    }catch(e){}
+  }
+  setTimeout(pollMeters,100);
+}
+pollMeters();
+
+// ---- clock
+setInterval(()=>{setText($('#clock'),new Date().toLocaleTimeString([],{hour12:false}));},500);
+</script>
+</body>
+</html>

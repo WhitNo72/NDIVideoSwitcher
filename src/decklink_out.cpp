@@ -16,12 +16,23 @@ static BMDDisplayMode pickMode(const Format& f) {
   double fps = (double)f.fpsN / f.fpsD;
   auto is = [&](double v) { return std::fabs(fps - v) < 0.01; };
   if (f.w == 1920 && f.h == 1080) {
+    if (is(23.976)) return bmdModeHD1080p2398;
+    if (is(24)) return bmdModeHD1080p24;
     if (is(25)) return bmdModeHD1080p25;
     if (is(29.97)) return bmdModeHD1080p2997;
     if (is(30)) return bmdModeHD1080p30;
     if (is(50)) return bmdModeHD1080p50;
     if (is(59.94)) return bmdModeHD1080p5994;
     if (is(60)) return bmdModeHD1080p6000;
+  } else if (f.w == 3840 && f.h == 2160) {
+    if (is(23.976)) return bmdMode4K2160p2398;
+    if (is(24)) return bmdMode4K2160p24;
+    if (is(25)) return bmdMode4K2160p25;
+    if (is(29.97)) return bmdMode4K2160p2997;
+    if (is(30)) return bmdMode4K2160p30;
+    if (is(50)) return bmdMode4K2160p50;
+    if (is(59.94)) return bmdMode4K2160p5994;
+    if (is(60)) return bmdMode4K2160p60;
   } else if (f.w == 1280 && f.h == 720) {
     if (is(50)) return bmdModeHD720p50;
     if (is(59.94)) return bmdModeHD720p5994;
