@@ -1,2 +1,4 @@
 .vs/*
 build/*
+./Companion Modules/companion-module-minis-switcher/node_modules/*
+./Companion Modules/companion-module-minis-switcher/pkg/*
