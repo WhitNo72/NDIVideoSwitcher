@@ -100,9 +100,7 @@ No font download is needed: the lower third uses Segoe UI from `C:\Windows\Fonts
 Open "x64 Native Tools Command Prompt for VS 2022" and run:
 
 ```
-cmake -B build -G "Visual Studio 17 2022" -A x64 ^
-  -DNDI_SDK_DIR="C:/Program Files/NDI/NDI 6 SDK" ^
-  -DDECKLINK_SDK_DIR="C:/path/to/Blackmagic DeckLink SDK/Win/Include"
+cmake -B build -G "Visual Studio 18 2026" -A x64 -DNDI_SDK_DIR="C:/Program Files/NDI/NDI 6 SDK" -DDECKLINK_SDK_DIR="./decklink_gen"
 cmake --build build --config Release
 ```
 
