@@ -146,11 +146,11 @@ function render(s){
     setText(t.lbl,`${i}  ${inp.label}`);
     setText(t.sub,inp.source||'(no source assigned)');
   });
-  setText($('#fmt'),`${s.format.w}x${s.format.h} @ ${(s.format.fpsN/s.format.fpsD).toFixed(2)}`);
+  setText($('#fmt'),'');
   s.mixes.forEach(mx=>{
     const el=$('#m'+mx.id+'i');
     const card=mx.decklink>=0?(mx.cardClock?`card ${mx.decklink} locked`:`card ${mx.decklink} NOT RUNNING`):'NDI only';
-    setText(el,`MIX ${mx.id}: ${mx.ndiName} / ${card}`);
+    setText(el,`MIX ${mx.id}: ${mx.format.w}x${mx.format.h}@${(mx.format.fpsN/mx.format.fpsD).toFixed(2)} / ${mx.ndiName} / ${card}`);
     el.classList.toggle('bad',mx.decklink>=0&&!mx.cardClock);
   });
 }

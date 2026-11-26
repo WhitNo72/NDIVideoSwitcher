@@ -109,9 +109,8 @@ static bool isPng(const std::string& n) {
   return e == ".png";
 }
 
-LowerThird::LowerThird(const Format& fmt, const std::string& fontPath, const std::string& boldPath,
-                       const std::string& graphicsDir)
-    : fmt_(fmt), graphicsDir_(graphicsDir) {
+LowerThird::LowerThird(const std::string& fontPath, const std::string& boldPath, const std::string& graphicsDir)
+    : graphicsDir_(graphicsDir) {
   fontR_ = readFile(fontPath);
   fontB_ = readFile(boldPath);
   if (fontR_.empty() && !fontB_.empty()) fontR_ = fontB_;
@@ -163,8 +162,8 @@ bool LowerThird::loadPng(const std::string& name, Frame& out) {
   return true;
 }
 
-void LowerThird::buildStrap(Frame& f) {
-  const float s = fmt_.w / 1920.0f;
+void LowerThird::buildStrap(Frame& f, const Format& fmt) {
+  const float s = fmt.w / 1920.0f;
   stbtt_fontinfo fr, fb;
   bool hasR = !fontR_.empty() && stbtt_InitFont(&fr, fontR_.data(), stbtt_GetFontOffsetForIndex(fontR_.data(), 0));
   bool hasB = !fontB_.empty() && stbtt_InitFont(&fb, fontB_.data(), stbtt_GetFontOffsetForIndex(fontB_.data(), 0));
@@ -199,35 +198,46 @@ void LowerThird::buildStrap(Frame& f) {
   }
 }
 
-void LowerThird::rebuild() {
-  dirty_ = false;
-  version_++;
-  auto f = std::make_shared<Frame>();
-  f->alpha = true;
-  f->id = version_;
-  fullscreen_ = false;
-  scale_ = 1.f;
-  if (!c_.graphic.empty()) {
-    if (loadPng(c_.graphic, *f)) {
-      fullscreen_ = c_.mode == "fullscreen";
-      scale_ = fmt_.w / 1920.0f;  // PNG graphics are authored for a 1920-wide canvas
-      bmp_ = f;
-      return;
-    }
-    std::fprintf(stderr, "[lt] could not load graphic '%s' - using the text strap\n", c_.graphic.c_str());
-  }
-  buildStrap(*f);
-  bmp_ = f;
-}
-
-LTOverlay LowerThird::snapshot() {
+LTOverlay LowerThird::snapshot(const Format& fmt) {
   std::lock_guard<std::mutex> l(m_);
-  if (dirty_) rebuild();
+  if (dirty_) {  // content changed: every cached rendering is stale
+    dirty_ = false;
+    variants_.clear();
+    png_.reset();
+    pngTried_ = false;
+  }
+  auto it = variants_.find(fmt.w);
+  if (it == variants_.end()) {
+    Variant v;
+    if (!c_.graphic.empty()) {
+      if (!pngTried_) {
+        pngTried_ = true;
+        auto f = std::make_shared<Frame>();
+        f->alpha = true;
+        f->id = nextFrameId();
+        if (loadPng(c_.graphic, *f)) png_ = f;
+        else std::fprintf(stderr, "[lt] could not load graphic '%s' - using the text strap\n", c_.graphic.c_str());
+      }
+      if (png_) {
+        v.bmp = png_;
+        v.scale = fmt.w / 1920.0f;  // PNG graphics are authored for a 1920-wide canvas
+      }
+    }
+    if (!v.bmp) {  // built-in strap, drawn at this output's width
+      auto f = std::make_shared<Frame>();
+      f->alpha = true;
+      f->id = nextFrameId();
+      buildStrap(*f, fmt);
+      v.bmp = f;
+      v.scale = 1.f;
+    }
+    it = variants_.emplace(fmt.w, v).first;
+  }
   LTOverlay o;
-  o.bmp = bmp_;
-  o.version = version_;
-  o.scale = scale_;
-  o.fullscreen = fullscreen_;
+  o.bmp = it->second.bmp;
+  o.version = it->second.bmp->id;
+  o.scale = it->second.scale;
+  o.fullscreen = png_ && it->second.bmp == png_ && c_.mode == "fullscreen";
   o.right = c_.right;
   o.marginX = c_.marginX;
   o.marginBottom = c_.marginBottom;
@@ -257,8 +267,3 @@ bool LowerThird::saveGraphic(const std::string& name, const std::string& data) {
   return true;
 }
 
-void LowerThird::setFormat(const Format& f) {
-  std::lock_guard<std::mutex> l(m_);
-  fmt_ = f;
-  dirty_ = true;
-}

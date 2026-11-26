@@ -5,6 +5,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -20,6 +21,8 @@ cbuffer CB : register(b0) {
   float progress; float ftb; float keyLevel; float ltAlpha;
   int trans; int type; int hasA; int hasB;
   int hasKey; int hasLt; int keyAlpha; int ltKeyed;
+  float4 aBg; float4 bBg;
+  float aLod; float bLod; int aBlur; int bBlur;
 };
 Texture2D tA : register(t0);
 Texture2D tB : register(t1);
@@ -47,11 +50,40 @@ float4 fetch(Texture2D t, float2 uv, float4 dst, float4 src) {
   return t.SampleLevel(smp, src.xy + l * (src.zw - src.xy), 0);
 }
 
+// "Fit + blurred background": the whole picture sharp inside its fit rectangle, and outside it an enlarged,
+// blurred, slightly darkened copy of the same picture. The blur comes from the picture's mipmaps (lod) with a
+// 3x3 tap pattern to smooth the blockiness of the low mip levels.
+float4 fetchBlur(Texture2D t, float2 uv, float4 dst, float4 src, float4 bg, float lod) {
+  if (inRect(uv, dst)) {
+    float2 l = (uv - dst.xy) / (dst.zw - dst.xy);
+    return t.SampleLevel(smp, src.xy + l * (src.zw - src.xy), 0);
+  }
+  float2 p = bg.xy + uv * (bg.zw - bg.xy);
+  uint w, h, lv;
+  t.GetDimensions(0, w, h, lv);
+  float2 texel = exp2(lod) / float2(w, h);
+  float3 c = float3(0, 0, 0);
+  [unroll] for (int y = -1; y <= 1; y++) {
+    [unroll] for (int x = -1; x <= 1; x++) {
+      c += t.SampleLevel(smp, p + float2(x, y) * texel, lod).rgb;
+    }
+  }
+  return float4(c * (0.6 / 9.0), 1.0);
+}
+
 float4 ps(VO i) : SV_Target {
-  float3 A = hasA ? fetch(tA, i.uv, aDst, aSrc).rgb : float3(0, 0, 0);
+  float3 A = float3(0, 0, 0);
+  if (hasA) {
+    if (aBlur) A = fetchBlur(tA, i.uv, aDst, aSrc, aBg, aLod).rgb;
+    else A = fetch(tA, i.uv, aDst, aSrc).rgb;
+  }
   float3 c = A;
   if (trans) {
-    float3 B = hasB ? fetch(tB, i.uv, bDst, bSrc).rgb : float3(0, 0, 0);
+    float3 B = float3(0, 0, 0);
+    if (hasB) {
+      if (bBlur) B = fetchBlur(tB, i.uv, bDst, bSrc, bBg, bLod).rgb;
+      else B = fetch(tB, i.uv, bDst, bSrc).rgb;
+    }
     c = (type == 0) ? lerp(A, B, progress) : ((i.uv.x < progress) ? B : A);
   }
   if (hasKey) {
@@ -74,12 +106,16 @@ struct CB {
   float progress, ftb, keyLevel, ltAlpha;
   int trans, type, hasA, hasB;
   int hasKey, hasLt, keyAlpha, ltKeyed;
+  float aBg[4], bBg[4];
+  float aLod, bLod;
+  int aBlur, bBlur;
 };
 static_assert(sizeof(CB) % 16 == 0, "constant buffer must be 16-byte aligned");
 
 static void fitRects(int sw, int sh, int dw, int dh, int mode, float* dst, float* src) {
   dst[0] = 0; dst[1] = 0; dst[2] = 1; dst[3] = 1;
   src[0] = 0; src[1] = 0; src[2] = 1; src[3] = 1;
+  if (mode == 3) mode = 0;  // "fit + blurred background" places the picture like "fit"
   if (mode == 2 || sw <= 0 || sh <= 0) return;
   const float sx = (float)dw / sw, sy = (float)dh / sh;
   if (mode == 0) {  // letterbox / pillarbox
@@ -93,15 +129,32 @@ static void fitRects(int sw, int sh, int dw, int dh, int mode, float* dst, float
   }
 }
 
+// The blurred background is only drawn where the picture does not fill the frame.
+static bool needsBlur(int sw, int sh, int dw, int dh) {
+  return sh > 0 && dh > 0 && std::fabs((float)sw / sh - (float)dw / dh) > 0.01f;
+}
+static int mipCountFor(int w, int h) {
+  int n = 1;
+  for (int m = std::max(w, h); m > 1; m >>= 1) n++;
+  return n;
+}
+// blur 0..100 -> mip level 2.5 (soft) .. 8 (very soft), never past the smallest mip
+static float blurLod(int blur, int mipCount) {
+  const float lod = 2.5f + (float)std::clamp(blur, 0, 100) * 0.055f;
+  return std::min(lod, (float)(mipCount - 1));
+}
+
 struct Gpu::Impl {
   struct Tex {
     ComPtr<ID3D11Texture2D> t;
     ComPtr<ID3D11ShaderResourceView> srv;
     int w = 0, h = 0;
     uint64_t id = 0;
+    bool mips = false;  // has a full mip chain (needed by the blurred-background mode)
+    int mipCount = 1;
   };
 
-  Format fmt;
+  Format fmt[kMixes];  // output format of each mix
   std::mutex m;
   bool ok = false;
   ComPtr<ID3D11Device> dev;
@@ -111,11 +164,14 @@ struct Gpu::Impl {
   ComPtr<ID3D11SamplerState> smp;
   ComPtr<ID3D11Buffer> cb;
   Tex in[kSlots];
-  Tex lt;
+  Tex lt[kMixes];  // lower-third bitmap texture of each mix
   ComPtr<ID3D11Texture2D> rt[kMixes], stage[kMixes];
   ComPtr<ID3D11RenderTargetView> rtv[kMixes];
 
-  explicit Impl(const Format& f) : fmt(f) { ok = init(); }
+  explicit Impl(const std::array<Format, kMixes>& f) {
+    for (int i = 0; i < kMixes; i++) fmt[i] = f[i];
+    ok = init();
+  }
 
   ComPtr<ID3DBlob> compile(const char* entry, const char* target) {
     ComPtr<ID3DBlob> blob, err;
@@ -148,7 +204,7 @@ struct Gpu::Impl {
     if (FAILED(dev->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), nullptr, &ps))) return false;
 
     D3D11_SAMPLER_DESC sd{};
-    sd.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
     sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.MaxLOD = D3D11_FLOAT32_MAX;
     if (FAILED(dev->CreateSamplerState(&sd, &smp))) return false;
@@ -160,50 +216,85 @@ struct Gpu::Impl {
     bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     if (FAILED(dev->CreateBuffer(&bd, nullptr, &cb))) return false;
 
-    for (int i = 0; i < kMixes; i++) {
-      D3D11_TEXTURE2D_DESC d{};
-      d.Width = fmt.w; d.Height = fmt.h; d.MipLevels = 1; d.ArraySize = 1;
-      d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-      d.SampleDesc.Count = 1;
-      d.Usage = D3D11_USAGE_DEFAULT;
-      d.BindFlags = D3D11_BIND_RENDER_TARGET;
-      if (FAILED(dev->CreateTexture2D(&d, nullptr, &rt[i]))) return false;
-      if (FAILED(dev->CreateRenderTargetView(rt[i].Get(), nullptr, &rtv[i]))) return false;
-      d.Usage = D3D11_USAGE_STAGING;
-      d.BindFlags = 0;
-      d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-      if (FAILED(dev->CreateTexture2D(&d, nullptr, &stage[i]))) return false;
-    }
+    for (int i = 0; i < kMixes; i++)
+      if (!makeTargets(i)) return false;
     return true;
   }
 
-  bool makeTex(Tex& t, int w, int h) {
+  // (Re)creates the render target and the read-back buffer of one mix at that mix's own size.
+  bool makeTargets(int i) {
+    rt[i].Reset();
+    rtv[i].Reset();
+    stage[i].Reset();
     D3D11_TEXTURE2D_DESC d{};
-    d.Width = w; d.Height = h; d.MipLevels = 1; d.ArraySize = 1;
+    d.Width = fmt[i].w; d.Height = fmt[i].h; d.MipLevels = 1; d.ArraySize = 1;
     d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     d.SampleDesc.Count = 1;
-    d.Usage = D3D11_USAGE_DYNAMIC;
-    d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    d.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    d.Usage = D3D11_USAGE_DEFAULT;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET;
+    if (FAILED(dev->CreateTexture2D(&d, nullptr, &rt[i]))) return false;
+    if (FAILED(dev->CreateRenderTargetView(rt[i].Get(), nullptr, &rtv[i]))) return false;
+    d.Usage = D3D11_USAGE_STAGING;
+    d.BindFlags = 0;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(dev->CreateTexture2D(&d, nullptr, &stage[i]))) return false;
+    return true;
+  }
+
+  bool setFormat(int mix, const Format& f) {
+    if (!ok || mix < 0 || mix >= kMixes) return false;
+    std::lock_guard<std::mutex> lock(m);
+    const Format old = fmt[mix];
+    fmt[mix] = f;
+    if (makeTargets(mix)) return true;
+    fmt[mix] = old;  // could not allocate: go back to the previous size
+    makeTargets(mix);
+    return false;
+  }
+
+  bool makeTex(Tex& t, int w, int h, bool mips) {
+    D3D11_TEXTURE2D_DESC d{};
+    d.Width = w; d.Height = h; d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    d.SampleDesc.Count = 1;
+    if (mips) {  // full mip chain, filled by GenerateMips after every upload
+      d.MipLevels = 0;
+      d.Usage = D3D11_USAGE_DEFAULT;
+      d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+      d.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+    } else {
+      d.MipLevels = 1;
+      d.Usage = D3D11_USAGE_DYNAMIC;
+      d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+      d.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    }
     t.t.Reset();
     t.srv.Reset();
     if (FAILED(dev->CreateTexture2D(&d, nullptr, &t.t))) return false;
     if (FAILED(dev->CreateShaderResourceView(t.t.Get(), nullptr, &t.srv))) return false;
     t.w = w; t.h = h; t.id = 0;
+    t.mips = mips;
+    t.mipCount = mips ? mipCountFor(w, h) : 1;
     return true;
   }
 
-  // Creates/resizes the texture and uploads the frame if it is new.
-  bool ensure(Tex& t, int w, int h, uint64_t id, const uint8_t* px) {
+  // Creates/resizes the texture and uploads the frame if it is new. `mips` asks for a mip chain; a texture
+  // that has one keeps it (and keeps it up to date) so two users of the same input never fight over it.
+  bool ensure(Tex& t, int w, int h, uint64_t id, const uint8_t* px, bool mips = false) {
     if (w <= 0 || h <= 0 || !px) return false;
-    if (!t.t || t.w != w || t.h != h)
-      if (!makeTex(t, w, h)) return false;
+    if (!t.t || t.w != w || t.h != h || (mips && !t.mips))
+      if (!makeTex(t, w, h, mips || t.mips)) return false;
     if (t.id != id) {
-      D3D11_MAPPED_SUBRESOURCE ms;
-      if (FAILED(ctx->Map(t.t.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) return false;
-      for (int y = 0; y < h; y++)
-        std::memcpy((uint8_t*)ms.pData + (size_t)y * ms.RowPitch, px + (size_t)y * w * 4, (size_t)w * 4);
-      ctx->Unmap(t.t.Get(), 0);
+      if (t.mips) {
+        ctx->UpdateSubresource(t.t.Get(), 0, nullptr, px, (UINT)w * 4, 0);
+        ctx->GenerateMips(t.srv.Get());
+      } else {
+        D3D11_MAPPED_SUBRESOURCE ms;
+        if (FAILED(ctx->Map(t.t.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) return false;
+        for (int y = 0; y < h; y++)
+          std::memcpy((uint8_t*)ms.pData + (size_t)y * ms.RowPitch, px + (size_t)y * w * 4, (size_t)w * 4);
+        ctx->Unmap(t.t.Get(), 0);
+      }
       t.id = id;
     }
     return true;
@@ -212,25 +303,34 @@ struct Gpu::Impl {
   bool render(int mix, const GpuParams& p, Frame& out) {
     if (!ok || mix < 0 || mix >= kMixes) return false;
     std::lock_guard<std::mutex> lock(m);
-    const int W = fmt.w, H = fmt.h;
+    const int W = fmt[mix].w, H = fmt[mix].h;
     CB c{};
     ID3D11ShaderResourceView* srv[4] = {nullptr, nullptr, nullptr, nullptr};
 
-    auto bind = [&](const GpuSource& s, int ti, float* dst, float* src, int& has) {
+    // bg / lod / blur are only filled in for a source in "fit + blurred background" mode that needs it
+    auto bind = [&](const GpuSource& s, int ti, float* dst, float* src, int& has, float* bg, float* lod, int* blur) {
       has = 0;
+      if (blur) *blur = 0;
       if (!s.f || s.slot < 1 || s.slot > kSlots) return;
       Tex& t = in[s.slot - 1];
-      if (!ensure(t, s.f->w, s.f->h, s.f->id, s.f->px.data())) return;
+      const bool wantBlur = bg && s.fit == 3 && needsBlur(s.f->w, s.f->h, W, H);
+      if (!ensure(t, s.f->w, s.f->h, s.f->id, s.f->px.data(), wantBlur)) return;
       fitRects(s.f->w, s.f->h, W, H, s.fit, dst, src);
+      if (wantBlur && t.mips) {
+        float unused[4];
+        fitRects(s.f->w, s.f->h, W, H, 1, unused, bg);  // the same picture enlarged to cover the whole frame
+        *lod = blurLod(s.blur, t.mipCount);
+        *blur = 1;
+      }
       srv[ti] = t.srv.Get();
       has = 1;
     };
-    bind(p.a, 0, c.aDst, c.aSrc, c.hasA);
-    if (p.trans) bind(p.b, 1, c.bDst, c.bSrc, c.hasB);
+    bind(p.a, 0, c.aDst, c.aSrc, c.hasA, c.aBg, &c.aLod, &c.aBlur);
+    if (p.trans) bind(p.b, 1, c.bDst, c.bSrc, c.hasB, c.bBg, &c.bLod, &c.bBlur);
     if (p.keyLevel > 0.001f) {
       GpuSource k = p.key;
       k.fit = 2;
-      bind(k, 2, c.kDst, c.kSrc, c.hasKey);
+      bind(k, 2, c.kDst, c.kSrc, c.hasKey, nullptr, nullptr, nullptr);
       c.keyAlpha = (c.hasKey && p.key.f && p.key.f->alpha) ? 1 : 0;
     }
     if (p.ltAlpha > 0.001f) {
@@ -242,11 +342,11 @@ struct Gpu::Impl {
           c.ltKeyed = p.ltSrc.f->alpha ? 1 : 0;  // no alpha: the picture is shown opaque
           srv[3] = t.srv.Get();
         }
-      } else if (p.lt && ensure(lt, p.lt->w, p.lt->h, p.ltVer, p.lt->px.data())) {
+      } else if (p.lt && ensure(lt[mix], p.lt->w, p.lt->h, p.ltVer, p.lt->px.data())) {
         c.hasLt = 1;
         std::memcpy(c.lDst, p.ltRect, sizeof(c.lDst));
         c.ltKeyed = 1;
-        srv[3] = lt.srv.Get();
+        srv[3] = lt[mix].srv.Get();
       }
     }
     c.progress = p.progress;
@@ -282,7 +382,8 @@ struct Gpu::Impl {
   }
 };
 
-Gpu::Gpu(const Format& fmt) : p_(new Impl(fmt)) {}
+Gpu::Gpu(const std::array<Format, kMixes>& fmt) : p_(new Impl(fmt)) {}
 Gpu::~Gpu() = default;
 bool Gpu::ok() const { return p_ && p_->ok; }
+bool Gpu::setFormat(int mix, const Format& fmt) { return p_->setFormat(mix, fmt); }
 bool Gpu::render(int mix, const GpuParams& p, Frame& out) { return p_->render(mix, p, out); }

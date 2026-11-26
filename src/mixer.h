@@ -19,7 +19,7 @@
 #include "ndi_io.h"
 
 struct SwitcherConfig {
-  Format fmt;
+  std::array<Format, kMixes> fmt;  // output format of each mix
   std::string configPath = "switcher.json";
   std::string ndiPrefix = "MINIS";  // outputs: "<prefix> MIX 1", "<prefix> MIX 2"
   std::string fontPath = "C:/Windows/Fonts/segoeui.ttf";
@@ -36,8 +36,11 @@ class Switcher {
   explicit Switcher(const SwitcherConfig& cfg);
   ~Switcher();
   void start();
-  // Change resolution / frame rate / NDI name / DeckLink devices at run time. Restarts the outputs (~1 s).
-  // Any subset of {"width","height","fps","ndiPrefix","decklink":[a,b]}. On failure the old settings are restored.
+  // Change output format / NDI name / DeckLink devices at run time. Only the mixes whose settings change are
+  // restarted (about a second); the other keeps running. Accepts any subset of
+  //   {"ndiPrefix", "width","height","fps" (apply to BOTH mixes), "decklink":[a,b],
+  //    "mixes":[{"width","height","fps","decklink"}, {...}]}  (per mix; a null entry leaves that mix alone).
+  // On failure the old settings of that mix are restored and outputError is set.
   bool setOutput(const nlohmann::json& j);
   bool gpuOk() const { return gpuOk_; }
 
@@ -54,7 +57,7 @@ class Switcher {
   void setAudioLatency(int ms);  // input jitter buffer, 40..500 ms
   nlohmann::json meters();       // {"inputs":[[l,r]...],"mixes":[[l,r,grDb]...]}
   void setLtContent(const nlohmann::json& j);
-  bool setInput(int slot, const nlohmann::json& j);  // {label, source, fit, gain}
+  bool setInput(int slot, const nlohmann::json& j);  // {label, source, fit, blur, gain, ...}
   std::vector<std::string> graphics() { return lt_.graphics(); }
   bool saveGraphic(const std::string& name, const std::string& data) { return lt_.saveGraphic(name, data); }
 
@@ -66,7 +69,8 @@ class Switcher {
   using Clock = std::chrono::steady_clock;
   struct Slot {
     std::string label, source;
-    std::atomic<int> fit{0};  // 0 fit, 1 fill, 2 stretch
+    std::atomic<int> fit{0};   // 0 fit, 1 fill, 2 stretch, 3 fit + blurred background
+    std::atomic<int> blur{50};  // 0..100, strength of that blurred background
     std::atomic<float> gain{1.f};   // channel fader (linear, 0..4)
     std::atomic<float> pan{0.f};    // balance -1..1
     std::atomic<bool> mute{false};
@@ -99,6 +103,7 @@ class Switcher {
     std::shared_ptr<AudioFifo> audio = std::make_shared<AudioFifo>();
     std::atomic<float> peakL{0.f}, peakR{0.f}, grDb{0.f};  // master meters
     std::atomic<bool> cardDriven{false};
+    std::atomic<bool> run{false};  // this mix's thread should keep running
     std::mutex tm;
     std::condition_variable tcv;
     int ticks = 0;
@@ -110,6 +115,8 @@ class Switcher {
   void signalTick(int m);
   void startPipeline();
   void stopPipeline();
+  void startMix(int m);  // NDI sender, mix thread and DeckLink output of one mix
+  void stopMix(int m);
   void save();
   void load();
   bool validMix(int m) const { return m >= 1 && m <= kMixes; }
@@ -124,7 +131,7 @@ class Switcher {
   mutable std::mutex fmtMu_;  // guards cfg_.fmt / ndiPrefix / decklink / outputError_ while they can change
   std::string outputError_;
   std::unique_ptr<NdiFinder> finder_;
-  std::vector<std::unique_ptr<DeckLinkOutput>> decklink_;
+  std::array<std::unique_ptr<DeckLinkOutput>, kMixes> card_;
   std::atomic<bool> running_{false};
   std::mutex cfgMu_;
   struct ThumbEntry {

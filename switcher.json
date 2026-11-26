@@ -19,7 +19,7 @@
       "delayMs": 0,
       "durationMs": 1000,
       "type": "mix",
-      "volume": 0.949999988079071
+      "volume": 1.100000023841858
     },
     {
       "delayMs": 0,
@@ -28,6 +28,16 @@
       "volume": 1.0
     }
   ],
+  "output": {
+    "decklink": [
+      0,
+      1
+    ],
+    "fps": 29.97002997002997,
+    "height": 1080,
+    "ndiPrefix": "MINIS",
+    "width": 1920
+  },
   "slots": [
     {
       "chan": "auto",

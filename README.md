@@ -3,7 +3,7 @@
 A small NDI video switcher in the spirit of the Vizrt Vizrt Mini S.
 
 - 8 NDI input slots (any NDI source on the network), video **and stereo audio**
-- **2 independent mix outputs**, each with Program / Preview, CUT, AUTO (dissolve or wipe), fade-to-black
+- **2 independent mix outputs**, each with Program / Preview, CUT, AUTO (dissolve or wipe), fade-to-black, and **its own resolution, frame rate and DeckLink card**
 - Each mix is published as an **NDI source** (`MINIS MIX 1`, `MINIS MIX 2`, video + audio) and can also drive a **Blackmagic DeckLink Mini Monitor** with embedded audio (mix 1 on device 0, mix 2 on device 1)
 - **Lower third**: the built-in two-line text strap, your own **PNG graphics** (with transparency), or **any video input** (for example an NDI graphics feed with alpha). Each mix shows or hides it independently with a slide/fade animation
 - **Downstream key (DSK)** per mix from any NDI input that carries alpha. This is how you bring in animated or HTML graphics (see below)
@@ -15,7 +15,7 @@ A small NDI video switcher in the spirit of the Vizrt Vizrt Mini S.
 | Before | Now |
 |---|---|
 | CPU compositing | **Direct3D 11 on the GPU** (falls back to the Windows WARP software rasteriser if there is no GPU). 1080p60 on two mixes is realistic on an ordinary GPU |
-| Nearest-neighbour stretch | **Bilinear scaling with a per-input mode: fit (letterbox), fill (crop) or stretch** |
+| Nearest-neighbour stretch | **Bilinear scaling with a per-input mode: fit (letterbox), fill (crop), stretch, or fit with a blurred background** |
 | No audio | **Audio follow video**: the program input's audio goes out with the mix, equal-power crossfade during transitions, fades with FTB, per-input gain, per-mix volume and mute. Sent over NDI and embedded on the DeckLink output |
 | Software timer for every output | A mix with a DeckLink output **runs on the card's own frame clock**, so the NDI and card outputs share it and don't beat against a timer. Mixes without a card use a 1 ms-resolution timer |
 | Text-only lower thirds | Text strap **plus PNG graphics** (upload in the web UI) and an NDI-alpha **downstream key** |
@@ -45,11 +45,28 @@ Open `http://localhost:8080/multiview.html` on that screen and press **F** (or d
 
 Add options to the address: `?quality=low|normal|high` (default `normal`; use `low` on a slow PC or `high` for a sharper picture) and `?meters=0` to hide the meters. The page asks the switcher for JPEG previews, so it works from any PC on the network (use the switcher's IP address instead of `localhost`). The switcher reuses each encoded preview for every viewer, so extra screens cost very little.
 
+## Input scaling
+
+Each input has a scaling mode in the **Inputs & Lower third** tab, used whenever its picture is not the same shape as the output:
+
+| Mode | What you get |
+|---|---|
+| Fit (letterbox) | the whole picture, with black bars where it does not fill the frame |
+| Fill (crop) | the picture fills the frame and the overflow is cropped |
+| Stretch | the picture is stretched to the frame and distorted |
+| **Fit + blurred background** | the whole picture, sharp, with the bars filled by a blurred, slightly darkened, enlarged copy of the same picture |
+
+The blur slider (0 to 100) next to the last mode sets how soft that background is. It suits 4:3 video and, especially, vertical phone feeds on a 16:9 output. The blur is made on the GPU from the picture's mipmaps, so it costs very little, and it is only computed when the picture really does not match the output shape (a 16:9 input in this mode just behaves like Fit). Each mix applies it at its own resolution. Scaling is a setting of the input, so it applies on every mix that shows that input.
+
 ## Output settings
 
-Open the **Output** tab to change, while the program is running: resolution (720p, 1080p, 1440p, 4K UHD or a custom even size), frame rate (23.976 to 60), the NDI output name, and which DeckLink card drives each mix (or none). **Apply** restarts the two outputs for about a second; inputs stay connected and receivers pick the NDI sources up again by themselves. If the GPU cannot allocate the new size, the previous settings are restored and the reason is shown. The settings are saved in `switcher.json` and used at the next start. Command-line options (`--width`, `--height`, `--fps`, `--name`, `--decklink`) override the matching saved settings when you launch with them, so leave them off if you want the web UI to be in control.
+Each mix has its own output format. Open the **Output** tab to change, while the program is running: for **each mix** the resolution (720p, 1080p, 1440p, 4K UHD or a custom even size), the frame rate (23.976 to 60) and the DeckLink card that drives it (or none), and for both the NDI output name. For example, Mix 1 can be 1080p29.97 on a DeckLink card for the main screen while Mix 2 is 720p25 over NDI for a stream. **Copy Mix 1 format to Mix 2** is there for the usual case of wanting them the same.
 
-DeckLink output supports 1280x720, 1920x1080 and 3840x2160 at standard frame rates, and what a given card can really do depends on the card (a Mini Monitor HD is HD only). For any other size the mix runs NDI-only and the card shows "not running".
+**Apply** restarts only the mixes whose settings changed (about a second each); the other mix keeps running, and inputs stay connected. Receivers pick restarted NDI sources up again by themselves. If the GPU cannot allocate a new size, that mix returns to its previous format and the reason is shown. The settings are saved in `switcher.json` and used at the next start; files saved by earlier versions (one format for both mixes) still load. The lower third is drawn at each mix's own resolution, so it stays sharp on both.
+
+Command-line options (`--width`, `--height`, `--fps`, `--name`, `--decklink`) override the matching saved settings when you launch with them, so leave them off if you want the web UI to be in control. `--width`, `--height` and `--fps` set both mixes to the same format; use the web UI to give them different ones.
+
+DeckLink output supports 1280x720, 1920x1080 and 3840x2160 at standard frame rates, and what a given card can really do depends on the card (a Mini Monitor HD is HD only). For any other size the mix runs NDI-only and the card shows "not running". Each mix is clocked by its own card when it has one, so mixes with different frame rates do not interfere with each other.
 
 ## Audio mixer
 
@@ -100,7 +117,9 @@ No font download is needed: the lower third uses Segoe UI from `C:\Windows\Fonts
 Open "x64 Native Tools Command Prompt for VS 2022" and run:
 
 ```
-cmake -B build -G "Visual Studio 18 2026" -A x64 -DNDI_SDK_DIR="C:/Program Files/NDI/NDI 6 SDK" -DDECKLINK_SDK_DIR="./decklink_gen"
+cmake -B build -G "Visual Studio 17 2022" -A x64 ^
+  -DNDI_SDK_DIR="C:/Program Files/NDI/NDI 6 SDK" ^
+  -DDECKLINK_SDK_DIR="C:/path/to/Blackmagic DeckLink SDK/Win/Include"
 cmake --build build --config Release
 ```
 
@@ -117,8 +136,8 @@ Open `http://localhost:8080` (or `http://<this-pc>:8080` from another device). A
 | Option | Default | Meaning |
 |---|---|---|
 | `--port` | 8080 | web UI / API port |
-| `--width`, `--height` | 1920x1080 | output size. DeckLink output supports 1920x1080 and 1280x720 |
-| `--fps` | 29.97 | 25, 29.97, 30, 50, 59.94, 60 |
+| `--width`, `--height` | 1920x1080 | output size of both mixes (give each mix its own size in the web UI) |
+| `--fps` | 29.97 | frame rate of both mixes: 23.976, 24, 25, 29.97, 30, 50, 59.94, 60 |
 | `--name` | MINIS | NDI output prefix |
 | `--decklink A,B` | 0,1 | DeckLink device index for mix 1 and 2, `-1` = off |
 | `--font`, `--font-bold` | Segoe UI | lower-third fonts |
@@ -141,10 +160,10 @@ All POST bodies are JSON; every call returns the full state. Mixes are `1..2`, i
 | `POST /api/mix/{m}/dsk` | `{"input":5}` sets the key source, `{"on":true\|false\|"toggle"}` switches it, `{}` toggles |
 | `POST /api/mix/{m}/audio` | `{"volume":0..4}`, `{"mute":true\|false\|"toggle"}`, `{"delayMs":0..500}`; `{}` toggles mute |
 | `POST /api/lt` | `{"line1","line2","accent","bg","text","bgAlpha","position","marginX","marginBottom","graphic":"file.png","mode":"strap"\|"fullscreen","input":0..8}` |
-| `POST /api/input/{slot}` | `{"label","source","fit":"fit"\|"fill"\|"stretch","gain":0..4,"pan":-1..1,"mute":true\|false\|"toggle","chan":"auto"\|"1"\|"2"\|"3-4"\|"5-6"\|"7-8","delayMs":0..500,"route":{"1":"afv"\|"on"\|"off","2":"afv"}}` |
+| `POST /api/input/{slot}` | `{"label","source","fit":"fit"\|"fill"\|"stretch"\|"blur","blur":0..100,"gain":0..4,"pan":-1..1,"mute":true\|false\|"toggle","chan":"auto"\|"1"\|"2"\|"3-4"\|"5-6"\|"7-8","delayMs":0..500,"route":{"1":"afv"\|"on"\|"off","2":"afv"}}` |
 | `GET /api/meters` | audio peaks: `{"inputs":[[l,r]...],"mixes":[[l,r,limiterDb]...]}` (poll about 10 Hz) |
 | `POST /api/audio` | `{"latencyMs":40..500}` input jitter buffer |
-| `POST /api/output` | `{"width":1920,"height":1080,"fps":29.97,"ndiPrefix":"MINIS","decklink":[0,1]}` (any subset; restarts the outputs; 400 with `outputError` in the state if it fails) |
+| `POST /api/output` | `{"ndiPrefix":"MINIS","mixes":[{"width":1920,"height":1080,"fps":29.97,"decklink":0},{"width":1280,"height":720,"fps":25,"decklink":-1}]}`. Any subset; a `null` entry leaves that mix alone; flat `width`/`height`/`fps` apply to both mixes. Only changed mixes restart; 400 with `outputError` in the state if one fails |
 | `GET /api/graphics` | list of PNG files |
 | `POST /api/graphic?name=lt.png` | raw PNG bytes in the body (upload) |
 | `GET /api/thumb/{pgm\|pvw\|in}/{n}?w=320&q=60` | JPEG preview, 16:9 letterboxed; `w` 64-1280 (width), `q` 20-95 (quality) |

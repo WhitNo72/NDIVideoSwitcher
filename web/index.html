@@ -57,6 +57,8 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
 .btn.sm{padding:5px 10px;font-size:11px}
 .strip .db{font-variant-numeric:tabular-nums;color:var(--mut)}
 .rt{display:flex;gap:4px;align-items:center;color:var(--mut);font-size:11px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:24px;max-width:960px}
+.panel h3{margin:10px 0 8px;font-size:14px}
 </style>
 </head>
 <body>
@@ -72,7 +74,7 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
   <section id="settings" class="hide">
     <div class="panel" style="margin-bottom:16px">
       <h2>NDI inputs</h2>
-      <div class="sub">Assign a discovered NDI source to each slot. Scaling decides how a source that is not 16:9 fills the frame. Settings are saved automatically. A source with alpha (shown as ALPHA) can be used as a downstream key or as the lower third.</div>
+      <div class="sub">Assign a discovered NDI source to each slot. Scaling decides how a source that is not 16:9 fills the frame: fit leaves bars, fill crops, stretch distorts, and "Fit + blurred background" fits the whole picture and fills the bars with a blurred, enlarged copy of it (use the slider for how blurry). Settings are saved automatically. A source with alpha (shown as ALPHA) can be used as a downstream key or as the lower third.</div>
       <table><thead><tr><th>#</th><th>Preview</th><th>Label</th><th>NDI source</th><th>Scaling</th><th>Signal</th></tr></thead><tbody id="slots"></tbody></table>
     </div>
     <div class="panel">
@@ -110,16 +112,23 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
   <section id="output" class="hide">
     <div class="panel">
       <h2>Output settings</h2>
-      <div class="sub">Applies to both mixes. Changing the format restarts the NDI and DeckLink outputs for about a second; receivers reconnect on their own. A DeckLink card only supports 1280x720, 1920x1080 and 3840x2160 at standard frame rates, and a Mini Monitor HD is limited to HD. Any other size runs NDI-only and the card shows "not running". If you start switcher.exe with command-line options such as --fps, those override these saved settings at start-up.</div>
-      <div class="grid2">
-        <label>Resolution</label><select id="ores"><option value="1280x720">1280 x 720 (720p)</option><option value="1920x1080">1920 x 1080 (1080p)</option><option value="2560x1440">2560 x 1440 (1440p)</option><option value="3840x2160">3840 x 2160 (4K UHD)</option><option value="custom">Custom size</option></select>
-        <label>Width x height</label><span><input type="number" id="ow" min="320" max="7680" step="2" style="width:90px"> x <input type="number" id="oh" min="180" max="4320" step="2" style="width:90px"></span>
-        <label>Frame rate</label><select id="ofps"></select>
-        <label>NDI output name</label><input type="text" id="oname" maxlength="40">
-        <label>Mix 1 DeckLink card</label><select id="ocard1"></select>
-        <label>Mix 2 DeckLink card</label><select id="ocard2"></select>
+      <div class="sub">Each mix has its own resolution, frame rate and DeckLink card, so for example Mix 1 can be 1080p29.97 for the main screen and Mix 2 720p25 for a stream. Applying a change restarts only the mixes you changed (about a second) and the other one keeps running. A DeckLink card only supports 1280x720, 1920x1080 and 3840x2160 at standard frame rates, and a Mini Monitor HD is limited to HD; any other size runs NDI-only and the card shows "not running". If you start switcher.exe with command-line options such as --fps, those override these saved settings at start-up.</div>
+      <div class="cols">
+        <div><h3>Mix 1</h3><div class="grid2">
+          <label>Resolution</label><select id="ores1"><option value="1280x720">1280 x 720 (720p)</option><option value="1920x1080">1920 x 1080 (1080p)</option><option value="2560x1440">2560 x 1440 (1440p)</option><option value="3840x2160">3840 x 2160 (4K UHD)</option><option value="custom">Custom size</option></select>
+          <label>Width x height</label><span><input type="number" id="ow1" min="320" max="7680" step="2" style="width:90px"> x <input type="number" id="oh1" min="180" max="4320" step="2" style="width:90px"></span>
+          <label>Frame rate</label><select id="ofps1"></select>
+          <label>DeckLink card</label><select id="ocard1"></select>
+        </div></div>
+        <div><h3>Mix 2</h3><div class="grid2">
+          <label>Resolution</label><select id="ores2"><option value="1280x720">1280 x 720 (720p)</option><option value="1920x1080">1920 x 1080 (1080p)</option><option value="2560x1440">2560 x 1440 (1440p)</option><option value="3840x2160">3840 x 2160 (4K UHD)</option><option value="custom">Custom size</option></select>
+          <label>Width x height</label><span><input type="number" id="ow2" min="320" max="7680" step="2" style="width:90px"> x <input type="number" id="oh2" min="180" max="4320" step="2" style="width:90px"></span>
+          <label>Frame rate</label><select id="ofps2"></select>
+          <label>DeckLink card</label><select id="ocard2"></select>
+        </div></div>
       </div>
-      <div class="row"><button class="btn auto" id="oapply">Apply</button><span id="oerr" class="sub" style="margin:0"></span></div>
+      <div class="grid2" style="margin-top:14px"><label>NDI output name</label><input type="text" id="oname" maxlength="40"></div>
+      <div class="row"><button class="btn auto" id="oapply">Apply</button><button class="btn" id="ocopy">Copy Mix 1 format to Mix 2</button><span id="oerr" class="sub" style="margin:0"></span></div>
     </div>
   </section>
 </main>
@@ -177,11 +186,12 @@ function fillDsk(m,s){
 
 function render(s){
   if(!s||!s.mixes)return; S=s;
-  $('#conn').className='dot on'; $('#fmt').textContent=`${s.format.w}x${s.format.h} @ ${(s.format.fpsN/s.format.fpsD).toFixed(2)}`;
+  $('#conn').className='dot on'; const fs=s.mixes.map(mx=>`${mx.format.w}x${mx.format.h} @ ${(mx.format.fpsN/mx.format.fpsD).toFixed(2)}`);
+  $('#fmt').textContent=fs[0]===fs[1]?fs[0]:`M1 ${fs[0]} | M2 ${fs[1]}`;
   $('#gpuwarn').classList.toggle('hide',s.gpu!==false);
   for(const mx of s.mixes){
     const m=mx.id;
-    $(`#m${m}sub`).textContent=`NDI: ${mx.ndiName}  |  DeckLink: ${mx.decklink>=0?'device '+mx.decklink+(mx.cardClock?' (card clock)':' (not running)'):'off'}`;
+    $(`#m${m}sub`).textContent=`${mx.format.w}x${mx.format.h} @ ${(mx.format.fpsN/mx.format.fpsD).toFixed(2)}  |  NDI: ${mx.ndiName}  |  DeckLink: ${mx.decklink>=0?'device '+mx.decklink+(mx.cardClock?' (card clock)':' (not running)'):'off'}`;
     for(const [bus,key] of [['bp','program'],['bv','preview']])
       document.querySelectorAll(`#m${m}${bus} button`).forEach(b=>{
         const i=+b.dataset.i, inp=i?s.inputs[i-1]:null;
@@ -201,7 +211,7 @@ function render(s){
     if(document.activeElement!==$(`#m${m}vol`))$(`#m${m}vol`).value=mx.volume;
     fillDsk(m,s);
   }
-  const key=JSON.stringify(s.sources)+JSON.stringify(s.inputs.map(i=>[i.label,i.source,i.fit,i.alpha]))+JSON.stringify(s.lt);
+  const key=JSON.stringify(s.sources)+JSON.stringify(s.inputs.map(i=>[i.label,i.source,i.fit,i.blur,i.alpha]))+JSON.stringify(s.lt);
   if(key!==srcKey&&!$('#settings').contains(document.activeElement)){srcKey=key;buildSlots();fillLt();}
   for(const mx of s.mixes){const b=$('#lt'+mx.id);b.classList.toggle('ltlit',mx.lt);b.textContent=(mx.lt?'Hide on Mix ':'Show on Mix ')+mx.id;}
   renderAudio(s);
@@ -216,9 +226,12 @@ function buildSlots(){
     tr.innerHTML=`<td>${inp.slot}</td><td><img id="th${inp.slot}"></td>
       <td><input type="text" value="${esc(inp.label)}" data-k="label"></td>
       <td><select data-k="source">${opts.map(o=>`<option value="${esc(o)}"${o===inp.source?' selected':''}>${esc(o)||'(none)'}</option>`).join('')}</select></td>
-      <td><select data-k="fit">${['fit','fill','stretch'].map(f=>`<option value="${f}"${f===inp.fit?' selected':''}>${f}</option>`).join('')}</select></td>
+      <td><select data-k="fit">${[['fit','Fit (letterbox)'],['fill','Fill (crop)'],['stretch','Stretch'],['blur','Fit + blurred background']].map(([v,l])=>`<option value="${v}"${v===inp.fit?' selected':''}>${l}</option>`).join('')}</select>
+        <input type="range" min="0" max="100" value="${inp.blur}" data-k="blur" title="Blur strength of the background" style="width:110px;vertical-align:middle;${inp.fit==='blur'?'':'display:none'}"></td>
       <td>${inp.connected?`${inp.w}x${inp.h}${inp.alpha?' ALPHA':''}`:'—'}</td>`;
-    tr.querySelectorAll('[data-k]').forEach(el=>el.onchange=()=>api('input/'+inp.slot,{[el.dataset.k]:el.value}).then(render));
+    tr.querySelectorAll('[data-k]').forEach(el=>el.onchange=()=>{
+      if(el.dataset.k==='fit')tr.querySelector('[data-k="blur"]').style.display=el.value==='blur'?'':'none';
+      api('input/'+inp.slot,{[el.dataset.k]:el.dataset.k==='blur'?+el.value:el.value}).then(render);});
     tb.appendChild(tr);
   }
 }
@@ -328,19 +341,26 @@ function updateMeters(mt){
 buildConsole();
 setInterval(async()=>{if(!S||$('#audio').classList.contains('hide'))return;try{updateMeters(await api('meters'));}catch(e){}},80);
 
-// ---- output settings
+// ---- output settings (one format per mix)
 let outKey='';
+const FPS=[23.976,24,25,29.97,30,50,59.94,60];
 function buildOutput(){
-  $('#ofps').innerHTML=[23.976,24,25,29.97,30,50,59.94,60].map(f=>`<option value="${f}">${f} fps</option>`).join('');
-  for(const m of [1,2]) $(`#ocard${m}`).innerHTML='<option value="-1">Off (NDI only)</option>'+[0,1,2,3].map(d=>`<option value="${d}">Device ${d}</option>`).join('');
-  $('#ores').onchange=()=>{const v=$('#ores').value,c=v==='custom';$('#ow').disabled=$('#oh').disabled=!c;
-    if(!c){const [w,h]=v.split('x');$('#ow').value=w;$('#oh').value=h;}};
+  for(const m of [1,2]){
+    $(`#ofps${m}`).innerHTML=FPS.map(f=>`<option value="${f}">${f} fps</option>`).join('');
+    $(`#ocard${m}`).innerHTML='<option value="-1">Off (NDI only)</option>'+[0,1,2,3].map(d=>`<option value="${d}">Device ${d}</option>`).join('');
+    $(`#ores${m}`).onchange=()=>{const v=$(`#ores${m}`).value,c=v==='custom';$(`#ow${m}`).disabled=$(`#oh${m}`).disabled=!c;
+      if(!c){const [w,h]=v.split('x');$(`#ow${m}`).value=w;$(`#oh${m}`).value=h;}};
+  }
+  $('#ocopy').onclick=()=>{
+    $('#ores2').value=$('#ores1').value;$('#ores2').onchange();
+    $('#ow2').value=$('#ow1').value;$('#oh2').value=$('#oh1').value;$('#ofps2').value=$('#ofps1').value;
+  };
   $('#oapply').onclick=async()=>{
     $('#oerr').style.color='';$('#oerr').textContent='Applying...';
     try{
       const r=await fetch('/api/output',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-        width:+$('#ow').value,height:+$('#oh').value,fps:+$('#ofps').value,ndiPrefix:$('#oname').value.trim(),
-        decklink:[+$('#ocard1').value,+$('#ocard2').value]})});
+        ndiPrefix:$('#oname').value.trim(),
+        mixes:[1,2].map(m=>({width:+$(`#ow${m}`).value,height:+$(`#oh${m}`).value,fps:+$(`#ofps${m}`).value,decklink:+$(`#ocard${m}`).value}))})});
       const st=await r.json(); outKey=''; render(st);
       $('#oerr').style.color=r.ok?'':'#e5484d';
       $('#oerr').textContent=st.outputError||(r.ok?'Applied.':'Failed.');
@@ -352,12 +372,12 @@ function renderOutput(s){
   const k=JSON.stringify(s.output);
   if(k===outKey||$('#output').contains(document.activeElement))return;
   outKey=k;
-  const o=s.output,v=o.width+'x'+o.height,preset=[...$('#ores').options].some(op=>op.value===v);
-  $('#ores').value=preset?v:'custom';
-  $('#ow').value=o.width;$('#oh').value=o.height;$('#ow').disabled=$('#oh').disabled=preset;
-  const best=[...$('#ofps').options].reduce((a,b)=>Math.abs(+b.value-o.fps)<Math.abs(+a.value-o.fps)?b:a);
-  $('#ofps').value=best.value;$('#oname').value=o.ndiPrefix;
-  $('#ocard1').value=o.decklink[0];$('#ocard2').value=o.decklink[1];
+  $('#oname').value=s.output.ndiPrefix;
+  s.output.mixes.forEach((o,i)=>{const m=i+1,v=o.width+'x'+o.height,preset=[...$(`#ores${m}`).options].some(op=>op.value===v);
+    $(`#ores${m}`).value=preset?v:'custom';
+    $(`#ow${m}`).value=o.width;$(`#oh${m}`).value=o.height;$(`#ow${m}`).disabled=$(`#oh${m}`).disabled=preset;
+    const best=[...$(`#ofps${m}`).options].reduce((a,b)=>Math.abs(+b.value-o.fps)<Math.abs(+a.value-o.fps)?b:a);
+    $(`#ofps${m}`).value=best.value;$(`#ocard${m}`).value=o.decklink;});
 }
 buildOutput();
 

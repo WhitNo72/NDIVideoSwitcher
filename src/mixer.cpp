@@ -22,7 +22,8 @@ static int applyTri(bool cur, int v) {  // returns the new state as 0/1
   return cur ? 1 : 0;  // -2: unchanged
 }
 
-static const char* kFitNames[] = {"fit", "fill", "stretch"};
+static const char* kFitNames[] = {"fit", "fill", "stretch", "blur"};
+static int fitFromName(const std::string& f) { return f == "fill" ? 1 : f == "stretch" ? 2 : f == "blur" ? 3 : 0; }
 
 static Format withFps(Format f, double v) {
   if (v < 1.0) return f;
@@ -31,6 +32,17 @@ static Format withFps(Format f, double v) {
   else if (std::fabs(v - 59.94) < 0.01) { f.fpsN = 60000; f.fpsD = 1001; }
   else { f.fpsN = (int)std::lround(v); f.fpsD = 1; }
   return f;
+}
+static bool sameFmt(const Format& a, const Format& b) {
+  return a.w == b.w && a.h == b.h && a.fpsN == b.fpsN && a.fpsD == b.fpsD;
+}
+static json fmtJson(const Format& f) { return {{"w", f.w}, {"h", f.h}, {"fpsN", f.fpsN}, {"fpsD", f.fpsD}}; }
+static json outputJson(const SwitcherConfig& c) {
+  json mixes = json::array();
+  for (int k = 0; k < kMixes; k++)
+    mixes.push_back({{"width", c.fmt[k].w}, {"height", c.fmt[k].h},
+                     {"fps", (double)c.fmt[k].fpsN / c.fmt[k].fpsD}, {"decklink", c.decklink[k]}});
+  return {{"ndiPrefix", c.ndiPrefix}, {"mixes", mixes}};
 }
 static bool formatSane(const Format& f) {
   return f.w >= 320 && f.w <= 7680 && f.h >= 180 && f.h <= 4320 && (f.w % 2) == 0 && (f.h % 2) == 0 &&
@@ -47,7 +59,7 @@ static int chanFromName(const std::string& n) {
 
 // ----------------------------------------------------------------- Switcher
 Switcher::Switcher(const SwitcherConfig& cfg)
-    : cfg_(cfg), lt_(cfg.fmt, cfg.fontPath, cfg.fontBoldPath, cfg.graphicsDir) {
+    : cfg_(cfg), lt_(cfg.fontPath, cfg.fontBoldPath, cfg.graphicsDir) {
   for (int i = 0; i < kSlots; i++) {
     slots_[i].label = "Input " + std::to_string(i + 1);
     for (auto& r : slots_[i].route) r = 0;
@@ -55,55 +67,62 @@ Switcher::Switcher(const SwitcherConfig& cfg)
     inPeakR[i] = 0.f;
   }
   load();
-  lt_.setFormat(cfg_.fmt);
   gpu_ = std::make_unique<Gpu>(cfg_.fmt);
   gpuOk_ = gpu_->ok();
 }
 
 Switcher::~Switcher() { stopPipeline(); }
 
-void Switcher::stopPipeline() {
-  running_ = false;
-  decklink_.clear();  // stop the card callbacks first
-  for (auto& m : mixes_) m.tcv.notify_all();
-  for (auto& m : mixes_)
-    if (m.th.joinable()) m.th.join();
-  for (auto& m : mixes_) {
-    m.sender.reset();
-    m.cardDriven = false;
-    {
-      std::lock_guard<std::mutex> l(m.tm);
-      m.ticks = 0;
-    }
-    {
-      std::lock_guard<std::mutex> l(m.om);
-      m.out.reset();
-    }
-    m.audio->clear();
+void Switcher::stopMix(int m) {
+  Mix& mx = mixes_[m];
+  mx.run = false;
+  card_[m].reset();  // stop the card callbacks first
+  mx.tcv.notify_all();
+  if (mx.th.joinable()) mx.th.join();
+  mx.sender.reset();
+  mx.cardDriven = false;
+  {
+    std::lock_guard<std::mutex> l(mx.tm);
+    mx.ticks = 0;
+  }
+  {
+    std::lock_guard<std::mutex> l(mx.om);
+    mx.out.reset();
+  }
+  mx.audio->clear();
+}
+
+void Switcher::startMix(int m) {
+  Format f;
+  std::string prefix;
+  int card;
+  {
+    std::lock_guard<std::mutex> l(fmtMu_);
+    f = cfg_.fmt[m];
+    prefix = cfg_.ndiPrefix;
+    card = cfg_.decklink[m];
+  }
+  Mix& mx = mixes_[m];
+  mx.peakL = 0.f;
+  mx.peakR = 0.f;
+  mx.grDb = 0.f;
+  mx.sender = std::make_unique<NdiSender>(prefix + " MIX " + std::to_string(m + 1), f);
+  mx.run = true;
+  mx.th = std::thread([this, m] { mixLoop(m); });
+  if (card >= 0) {
+    auto d = std::make_unique<DeckLinkOutput>(
+        card, f, [this, m] { return mixOutput(m); }, mx.audio, [this, m] { signalTick(m); });
+    if (d->ok()) mx.cardDriven = true;  // this mix now runs on the card's clock
+    card_[m] = std::move(d);
   }
 }
 
+void Switcher::stopPipeline() {
+  for (int m = 0; m < kMixes; m++) stopMix(m);
+}
+
 void Switcher::startPipeline() {
-  SwitcherConfig c;
-  {
-    std::lock_guard<std::mutex> l(fmtMu_);
-    c = cfg_;
-  }
-  for (int m = 0; m < kMixes; m++) {
-    mixes_[m].peakL = 0.f;
-    mixes_[m].peakR = 0.f;
-    mixes_[m].grDb = 0.f;
-    mixes_[m].sender = std::make_unique<NdiSender>(c.ndiPrefix + " MIX " + std::to_string(m + 1), c.fmt);
-  }
-  running_ = true;
-  for (int m = 0; m < kMixes; m++) mixes_[m].th = std::thread([this, m] { mixLoop(m); });
-  for (int m = 0; m < kMixes; m++) {
-    if (c.decklink[m] < 0) continue;
-    auto d = std::make_unique<DeckLinkOutput>(
-        c.decklink[m], c.fmt, [this, m] { return mixOutput(m); }, mixes_[m].audio, [this, m] { signalTick(m); });
-    if (d->ok()) mixes_[m].cardDriven = true;  // this mix now runs on the card's clock
-    decklink_.push_back(std::move(d));
-  }
+  for (int m = 0; m < kMixes; m++) startMix(m);
 }
 
 void Switcher::start() {
@@ -124,14 +143,33 @@ bool Switcher::setOutput(const json& j) {
     outputError_ = msg;
     return false;
   };
-  try {
-    if (j.contains("width")) n.fmt.w = j["width"].get<int>();
-    if (j.contains("height")) n.fmt.h = j["height"].get<int>();
-    if (j.contains("fps")) {
-      const double v = j["fps"].get<double>();
-      if (v < 1.0 || v > 120.0) return fail("Frame rate must be between 1 and 120.");
-      n.fmt = withFps(n.fmt, v);
+  // applies width / height / fps from one JSON object to one format; returns an error text, or "" if fine
+  auto applyFmt = [](Format& f, const json& o) -> std::string {
+    if (o.contains("width")) f.w = o["width"].get<int>();
+    if (o.contains("height")) f.h = o["height"].get<int>();
+    if (o.contains("fps")) {
+      const double v = o["fps"].get<double>();
+      if (v < 1.0 || v > 120.0) return "Frame rate must be between 1 and 120.";
+      f = withFps(f, v);
     }
+    return "";
+  };
+  try {
+    for (int k = 0; k < kMixes; k++) {  // flat fields apply to every mix
+      const std::string e = applyFmt(n.fmt[k], j);
+      if (!e.empty()) return fail(e);
+    }
+    if (j.contains("decklink") && j["decklink"].is_array())
+      for (size_t k = 0; k < j["decklink"].size() && k < (size_t)kMixes; k++)
+        n.decklink[k] = std::clamp(j["decklink"][k].get<int>(), -1, 15);
+    if (j.contains("mixes") && j["mixes"].is_array())  // per-mix settings; null entries leave that mix alone
+      for (size_t k = 0; k < j["mixes"].size() && k < (size_t)kMixes; k++) {
+        const json& o = j["mixes"][k];
+        if (!o.is_object()) continue;
+        const std::string e = applyFmt(n.fmt[k], o);
+        if (!e.empty()) return fail(e);
+        if (o.contains("decklink")) n.decklink[k] = std::clamp(o["decklink"].get<int>(), -1, 15);
+      }
     if (j.contains("ndiPrefix")) {
       std::string p = j["ndiPrefix"].get<std::string>();
       while (!p.empty() && p.front() == ' ') p.erase(p.begin());
@@ -139,51 +177,50 @@ bool Switcher::setOutput(const json& j) {
       if (p.empty() || p.size() > 40) return fail("The NDI name must be 1 to 40 characters.");
       n.ndiPrefix = p;
     }
-    if (j.contains("decklink") && j["decklink"].is_array())
-      for (size_t k = 0; k < j["decklink"].size() && k < (size_t)kMixes; k++)
-        n.decklink[k] = std::clamp(j["decklink"][k].get<int>(), -1, 15);
   } catch (const std::exception&) {
     return fail("Invalid output settings.");
   }
-  if (!formatSane(n.fmt)) return fail("Width must be 320-7680 and height 180-4320, both even numbers.");
+  for (int k = 0; k < kMixes; k++)
+    if (!formatSane(n.fmt[k]))
+      return fail("Mix " + std::to_string(k + 1) + ": width must be 320-7680 and height 180-4320, both even numbers.");
 
-  const bool same = n.fmt.w == old.fmt.w && n.fmt.h == old.fmt.h && n.fmt.fpsN == old.fmt.fpsN &&
-                    n.fmt.fpsD == old.fmt.fpsD && n.ndiPrefix == old.ndiPrefix && n.decklink == old.decklink;
-  if (same) {
+  bool changed[kMixes];
+  bool any = false;
+  for (int k = 0; k < kMixes; k++) {
+    changed[k] = n.ndiPrefix != old.ndiPrefix || !sameFmt(n.fmt[k], old.fmt[k]) || n.decklink[k] != old.decklink[k];
+    any = any || changed[k];
+  }
+  if (!any) {
     std::lock_guard<std::mutex> l(fmtMu_);
     outputError_.clear();
     return true;
   }
 
-  stopPipeline();
   {
     std::lock_guard<std::mutex> l(fmtMu_);
-    cfg_.fmt = n.fmt;
     cfg_.ndiPrefix = n.ndiPrefix;
-    cfg_.decklink = n.decklink;
   }
-  lt_.setFormat(n.fmt);
-  std::unique_ptr<Gpu> g = std::make_unique<Gpu>(n.fmt);
-  bool ok = g->ok();
-  if (!ok) {  // roll back to what worked
+  std::string err;
+  for (int k = 0; k < kMixes; k++) {
+    if (!changed[k]) continue;  // a mix whose settings did not change keeps running untouched
+    stopMix(k);
+    bool fmtOk = true;
+    if (!sameFmt(n.fmt[k], old.fmt[k])) fmtOk = gpu_ && gpu_->setFormat(k, n.fmt[k]);
     {
       std::lock_guard<std::mutex> l(fmtMu_);
-      cfg_.fmt = old.fmt;
-      cfg_.ndiPrefix = old.ndiPrefix;
-      cfg_.decklink = old.decklink;
-      outputError_ = "The GPU could not allocate that size, so the previous settings were restored.";
+      if (fmtOk) cfg_.fmt[k] = n.fmt[k];
+      cfg_.decklink[k] = n.decklink[k];
     }
-    lt_.setFormat(old.fmt);
-    g = std::make_unique<Gpu>(old.fmt);
-  } else {
-    std::lock_guard<std::mutex> l(fmtMu_);
-    outputError_.clear();
+    if (!fmtOk)
+      err += "Mix " + std::to_string(k + 1) + ": the GPU could not allocate that size, so its previous format was restored. ";
+    startMix(k);
   }
-  gpu_ = std::move(g);
-  gpuOk_ = gpu_->ok();
-  startPipeline();
+  {
+    std::lock_guard<std::mutex> l(fmtMu_);
+    outputError_ = err;
+  }
   save();
-  return ok;
+  return err.empty();
 }
 
 void Switcher::signalTick(int m) {
@@ -207,9 +244,13 @@ FramePtr Switcher::mixOutput(int m0) {
 
 void Switcher::mixLoop(int m) {
   Mix& mx = mixes_[m];
-  const int W = cfg_.fmt.w, H = cfg_.fmt.h;
+  const Format F = [&] {
+    std::lock_guard<std::mutex> l(fmtMu_);
+    return cfg_.fmt[m];
+  }();
+  const int W = F.w, H = F.h;
   const size_t bytes = (size_t)W * H * 4;
-  const auto interval = std::chrono::microseconds(1000000LL * cfg_.fmt.fpsD / cfg_.fmt.fpsN);
+  const auto interval = std::chrono::microseconds(1000000LL * F.fpsD / F.fpsN);
   auto next = Clock::now(), last = next;
   uint64_t tickNo = 0;
   std::vector<float> L, R, tl, tr;
@@ -217,11 +258,11 @@ void Switcher::mixLoop(int m) {
   Limiter lim;
   float lastSl[kSlots] = {}, lastSr[kSlots] = {}, lastRg[kSlots] = {}, lastMaster = 1.f;
 
-  while (running_) {
+  while (mx.run) {
     // ---- pacing: the DeckLink card's frame clock if there is one, else a timer
     if (mx.cardDriven) {
       std::unique_lock<std::mutex> lk(mx.tm);
-      mx.tcv.wait_for(lk, std::chrono::milliseconds(250), [&] { return mx.ticks > 0 || !running_; });
+      mx.tcv.wait_for(lk, std::chrono::milliseconds(250), [&] { return mx.ticks > 0 || !mx.run; });
       mx.ticks = 0;
       next = Clock::now() + interval;
     } else {
@@ -229,7 +270,7 @@ void Switcher::mixLoop(int m) {
       next += interval;
       if (Clock::now() > next + interval * 4) next = Clock::now();
     }
-    if (!running_) break;
+    if (!mx.run) break;
     auto now = Clock::now();
     float dt = std::min(0.1f, std::chrono::duration<float>(now - last).count());
     last = now;
@@ -267,6 +308,7 @@ void Switcher::mixLoop(int m) {
       s.f = inputFrame(in);
       s.slot = in;
       s.fit = in ? slots_[in - 1].fit.load() : 0;
+      s.blur = in ? slots_[in - 1].blur.load() : 50;
       return s;
     };
     gp.a = src(pgm);
@@ -286,7 +328,7 @@ void Switcher::mixLoop(int m) {
       gp.ltSrc.fit = 2;
       gp.ltAlpha = std::min(ltL, 1.f);
     } else if (ltL > 0.001f) {
-      LTOverlay ov = lt_.snapshot();
+      LTOverlay ov = lt_.snapshot(F);
       if (ov.bmp) {
         float x0 = 0, y0 = 0, x1 = (float)W, y1 = (float)H;
         if (!ov.fullscreen) {
@@ -318,8 +360,8 @@ void Switcher::mixLoop(int m) {
     //      (follow video / always on / off) -> master gain + FTB -> output delay -> limiter.
     //      All gain changes are ramped across the block, so mutes, cuts and faders do not click.
     {
-      const int64_t s0 = (int64_t)tickNo * kAudioRate * cfg_.fmt.fpsD / cfg_.fmt.fpsN;
-      const int64_t s1 = (int64_t)(tickNo + 1) * kAudioRate * cfg_.fmt.fpsD / cfg_.fmt.fpsN;
+      const int64_t s0 = (int64_t)tickNo * kAudioRate * F.fpsD / F.fpsN;
+      const int64_t s1 = (int64_t)(tickNo + 1) * kAudioRate * F.fpsD / F.fpsN;
       const int n = (int)(s1 - s0);
       tickNo++;
       L.assign((size_t)n, 0.f);
@@ -515,10 +557,8 @@ bool Switcher::setInput(int slot, const json& j) {
   if (slot < 1 || slot > kSlots) return false;
   Slot& s = slots_[slot - 1];
   if (j.contains("label")) s.label = j["label"].get<std::string>();
-  if (j.contains("fit")) {
-    std::string f = j["fit"].get<std::string>();
-    s.fit = f == "fill" ? 1 : f == "stretch" ? 2 : 0;
-  }
+  if (j.contains("fit")) s.fit = fitFromName(j["fit"].get<std::string>());
+  if (j.contains("blur")) s.blur = std::clamp((int)std::lround(j["blur"].get<double>()), 0, 100);
   if (j.contains("gain")) s.gain = std::clamp(j["gain"].get<float>(), 0.f, 4.f);
   if (j.contains("pan")) s.pan = std::clamp(j["pan"].get<float>(), -1.f, 1.f);
   if (j.contains("mute")) {
@@ -553,10 +593,9 @@ json Switcher::state() {
     outErr = outputError_;
   }
   json j;
-  j["format"] = {{"w", c.fmt.w}, {"h", c.fmt.h}, {"fpsN", c.fmt.fpsN}, {"fpsD", c.fmt.fpsD}};
+  j["format"] = fmtJson(c.fmt[0]);  // mix 1's format, for older clients; each mix also carries its own
   j["gpu"] = gpuOk_.load();
-  j["output"] = {{"width", c.fmt.w}, {"height", c.fmt.h}, {"fps", (double)c.fmt.fpsN / c.fmt.fpsD},
-                 {"ndiPrefix", c.ndiPrefix}, {"decklink", json::array({c.decklink[0], c.decklink[1]})}};
+  j["output"] = outputJson(c);
   j["outputError"] = outErr;
   j["audioLatencyMs"] = audioLatencyMs_.load();
   json src = json::array();
@@ -573,7 +612,7 @@ json Switcher::state() {
       for (int m = 0; m < kMixes; m++) route[std::to_string(m + 1)] = kRouteNames[slots_[i].route[m].load()];
       j["inputs"].push_back(
           {{"slot", i + 1}, {"label", slots_[i].label}, {"source", slots_[i].source},
-           {"fit", kFitNames[slots_[i].fit.load()]}, {"gain", slots_[i].gain.load()},
+           {"fit", kFitNames[slots_[i].fit.load()]}, {"blur", slots_[i].blur.load()}, {"gain", slots_[i].gain.load()},
            {"pan", slots_[i].pan.load()}, {"mute", slots_[i].mute.load()},
            {"chan", kChanNames[slots_[i].chan.load()]}, {"delayMs", slots_[i].delayMs.load()},
            {"route", route}, {"underruns", st.under}, {"overruns", st.over},
@@ -587,7 +626,7 @@ json Switcher::state() {
     std::lock_guard<std::mutex> l(mx.m);
     j["mixes"].push_back(
         {{"id", m + 1}, {"ndiName", c.ndiPrefix + " MIX " + std::to_string(m + 1)},
-         {"decklink", c.decklink[m]}, {"cardClock", mx.cardDriven.load()},
+         {"decklink", c.decklink[m]}, {"cardClock", mx.cardDriven.load()}, {"format", fmtJson(c.fmt[m])},
          {"program", mx.program}, {"preview", mx.preview},
          {"transition", {{"type", mx.type == 0 ? "mix" : "wipe"}, {"durationMs", mx.durMs},
                          {"active", mx.autoActive}, {"progress", mx.progress}}},
@@ -679,11 +718,10 @@ void Switcher::save() {
     c = cfg_;
   }
   json j;
-  j["output"] = {{"width", c.fmt.w}, {"height", c.fmt.h}, {"fps", (double)c.fmt.fpsN / c.fmt.fpsD},
-                 {"ndiPrefix", c.ndiPrefix}, {"decklink", json::array({c.decklink[0], c.decklink[1]})}};
+  j["output"] = outputJson(c);
   j["slots"] = json::array();
   for (auto& s : slots_)
-    j["slots"].push_back({{"label", s.label}, {"source", s.source}, {"fit", kFitNames[s.fit.load()]},
+    j["slots"].push_back({{"label", s.label}, {"source", s.source}, {"fit", kFitNames[s.fit.load()]}, {"blur", s.blur.load()},
                           {"gain", s.gain.load()}, {"pan", s.pan.load()}, {"mute", s.mute.load()},
                           {"chan", kChanNames[s.chan.load()]}, {"delayMs", s.delayMs.load()},
                           {"route", json::array({kRouteNames[s.route[0].load()], kRouteNames[s.route[1].load()]})}});
@@ -708,8 +746,8 @@ void Switcher::load() {
       for (size_t i = 0; i < j["slots"].size() && i < (size_t)kSlots; i++) {
         slots_[i].label = j["slots"][i].value("label", slots_[i].label);
         slots_[i].source = j["slots"][i].value("source", "");
-        std::string f = j["slots"][i].value("fit", "fit");
-        slots_[i].fit = f == "fill" ? 1 : f == "stretch" ? 2 : 0;
+        slots_[i].fit = fitFromName(j["slots"][i].value("fit", "fit"));
+        slots_[i].blur = std::clamp(j["slots"][i].value("blur", 50), 0, 100);
         slots_[i].gain = j["slots"][i].value("gain", 1.0f);
         slots_[i].pan = j["slots"][i].value("pan", 0.0f);
         slots_[i].mute = j["slots"][i].value("mute", false);
@@ -729,20 +767,31 @@ void Switcher::load() {
       }
     if (j.contains("output") && j["output"].is_object()) {  // command-line values win over saved ones
       const json& o = j["output"];
-      if (!cfg_.fmtFromCli) {
-        Format f = cfg_.fmt;
-        f.w = o.value("width", f.w);
-        f.h = o.value("height", f.h);
-        f = withFps(f, o.value("fps", (double)f.fpsN / f.fpsD));
-        if (formatSane(f)) cfg_.fmt = f;
-      }
+      auto fromJson = [](Format f, const json& s) {
+        f.w = s.value("width", f.w);
+        f.h = s.value("height", f.h);
+        return withFps(f, s.value("fps", (double)f.fpsN / f.fpsD));
+      };
+      const bool perMix = o.contains("mixes") && o["mixes"].is_array();
+      if (!cfg_.fmtFromCli)
+        for (int k = 0; k < kMixes; k++) {
+          Format f = fromJson(cfg_.fmt[k], o);  // older files: one format for both mixes
+          if (perMix && k < (int)o["mixes"].size() && o["mixes"][k].is_object()) f = fromJson(f, o["mixes"][k]);
+          if (formatSane(f)) cfg_.fmt[k] = f;
+        }
       if (!cfg_.ndiFromCli && o.contains("ndiPrefix")) {
         const std::string p = o["ndiPrefix"].get<std::string>();
         if (!p.empty() && p.size() <= 40) cfg_.ndiPrefix = p;
       }
-      if (!cfg_.cardFromCli && o.contains("decklink") && o["decklink"].is_array())
-        for (size_t k = 0; k < o["decklink"].size() && k < (size_t)kMixes; k++)
-          cfg_.decklink[k] = std::clamp(o["decklink"][k].get<int>(), -1, 15);
+      if (!cfg_.cardFromCli) {
+        if (o.contains("decklink") && o["decklink"].is_array())  // older files
+          for (size_t k = 0; k < o["decklink"].size() && k < (size_t)kMixes; k++)
+            cfg_.decklink[k] = std::clamp(o["decklink"][k].get<int>(), -1, 15);
+        if (perMix)
+          for (int k = 0; k < kMixes && k < (int)o["mixes"].size(); k++)
+            if (o["mixes"][k].is_object() && o["mixes"][k].contains("decklink"))
+              cfg_.decklink[k] = std::clamp(o["mixes"][k]["decklink"].get<int>(), -1, 15);
+      }
     }
     if (j.contains("lt")) lt_.set(j["lt"]);
     audioLatencyMs_ = std::clamp(j.value("audioLatencyMs", 100), 40, 500);

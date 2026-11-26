@@ -24,7 +24,7 @@ static void usage() {
       "switcher.exe [options]\n"
       "  --port N          web/API port (default 8080)\n"
       "  --web DIR         web UI folder (default web)\n"
-      "  --width N --height N   output size (default 1920x1080)\n"
+      "  --width N --height N   output size of BOTH mixes (default 1920x1080; set each mix separately in the web UI)\n"
       "  --fps F           25, 29.97, 30, 50, 59.94, 60 (default 29.97)\n"
       "  --name PREFIX     NDI output prefix (default MINIS) -> 'MINIS MIX 1', 'MINIS MIX 2'\n"
       "  --decklink A,B    DeckLink device index for mix 1,2; -1 = off (default 0,1)\n"
@@ -43,7 +43,7 @@ static void setFps(Format& f, double v) {
 
 int main(int argc, char** argv) {
   SwitcherConfig cfg;
-  setFps(cfg.fmt, 29.97);
+  for (auto& f : cfg.fmt) setFps(f, 29.97);
   int port = 8080;
   std::string web = "web";
   for (int i = 1; i < argc; i++) {
@@ -51,9 +51,9 @@ int main(int argc, char** argv) {
     auto val = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
     if (a == "--port") port = std::atoi(val().c_str());
     else if (a == "--web") web = val();
-    else if (a == "--width") { cfg.fmt.w = std::atoi(val().c_str()); cfg.fmtFromCli = true; }
-    else if (a == "--height") { cfg.fmt.h = std::atoi(val().c_str()); cfg.fmtFromCli = true; }
-    else if (a == "--fps") { setFps(cfg.fmt, std::atof(val().c_str())); cfg.fmtFromCli = true; }
+    else if (a == "--width") { const int v = std::atoi(val().c_str()); for (auto& f : cfg.fmt) f.w = v; cfg.fmtFromCli = true; }
+    else if (a == "--height") { const int v = std::atoi(val().c_str()); for (auto& f : cfg.fmt) f.h = v; cfg.fmtFromCli = true; }
+    else if (a == "--fps") { const double v = std::atof(val().c_str()); for (auto& f : cfg.fmt) setFps(f, v); cfg.fmtFromCli = true; }
     else if (a == "--name") { cfg.ndiPrefix = val(); cfg.ndiFromCli = true; }
     else if (a == "--font") cfg.fontPath = val();
     else if (a == "--font-bold") cfg.fontBoldPath = val();

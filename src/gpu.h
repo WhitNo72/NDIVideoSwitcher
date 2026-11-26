@@ -1,14 +1,16 @@
 #pragma once
+#include <array>
 #include <memory>
 
 #include "common.h"
 
 // One video source for the compositor. `slot` (1..kSlots) is the texture cache
-// key; `fit`: 0 = letterbox (fit), 1 = fill (crop), 2 = stretch.
+// key; `fit`: 0 = letterbox (fit), 1 = fill (crop), 2 = stretch, 3 = fit with a blurred background.
 struct GpuSource {
   FramePtr f;
   int slot = 0;
   int fit = 0;
+  int blur = 50;  // 0..100, strength of the blurred background (fit mode 3)
 };
 
 struct GpuParams {
@@ -29,9 +31,11 @@ struct GpuParams {
 // hardware device is available. Thread-safe (calls are serialised).
 class Gpu {
  public:
-  explicit Gpu(const Format& fmt);
+  explicit Gpu(const std::array<Format, kMixes>& fmt);  // one output format per mix
   ~Gpu();
   bool ok() const;
+  // Resize one mix's render target (the other mix keeps rendering). Restores the old size and returns false on failure.
+  bool setFormat(int mix, const Format& fmt);
   // `out` must already be sized w*h*4. Returns false on failure.
   bool render(int mix, const GpuParams& p, Frame& out);
 
