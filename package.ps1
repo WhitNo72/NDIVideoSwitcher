@@ -1,0 +1,69 @@
+<#
+  Builds Mini Switcher in Release and packages it:
+
+    dist\MiniSwitcher\                       a complete, ready-to-run copy
+    dist\MiniSwitcher-portable.zip           that folder, zipped
+    dist\MiniSwitcher-Setup-<version>.exe    the installer (only if Inno Setup 6 is installed)
+
+  Run it from an x64 developer shell: "x64 Native Tools Command Prompt for VS" (then type powershell), or
+  a PowerShell window where you ran Launch-VsDevShell.ps1 -Arch amd64 -HostArch amd64.
+
+  Examples:
+    .\package.ps1
+    .\package.ps1 -DeckLink "C:/path/to/DeckLink SDK/Win/Include" -Version 0.2.0 -Clean
+#>
+param(
+  [string]$Ndi = 'C:/Program Files/NDI/NDI 6 SDK',
+  [string]$DeckLink = '',
+  [string]$Version = '0.1.0',
+  [string]$Build = (Join-Path $PSScriptRoot 'build-release'),
+  [string]$Out = (Join-Path $PSScriptRoot 'dist'),
+  [switch]$Clean
+)
+$ErrorActionPreference = 'Stop'
+Set-Location $PSScriptRoot
+
+if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') {
+  throw 'This needs an x64 developer shell (a 64-bit build). Open "x64 Native Tools Command Prompt for VS", or run: & "C:\Program Files\Microsoft Visual Studio\18\Community\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64'
+}
+function Run([string]$exe, [string[]]$a) {
+  & $exe @a
+  if ($LASTEXITCODE -ne 0) { throw "$exe failed (exit code $LASTEXITCODE)" }
+}
+
+if ($Clean -and (Test-Path $Build)) { Remove-Item -Recurse -Force $Build }
+
+$cfg = @('-S', $PSScriptRoot, '-B', $Build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', "-DNDI_SDK_DIR=$Ndi")
+if ($DeckLink) { $cfg += "-DDECKLINK_SDK_DIR=$DeckLink" }
+Write-Host '== Configuring' -ForegroundColor Cyan
+Run 'cmake' $cfg
+Write-Host '== Building' -ForegroundColor Cyan
+Run 'cmake' @('--build', $Build)
+
+$app = Join-Path $Out 'MiniSwitcher'
+if (Test-Path $app) { Remove-Item -Recurse -Force $app }
+Write-Host "== Collecting files into $app" -ForegroundColor Cyan
+Run 'cmake' @('--install', $Build, '--prefix', $app)
+
+$zip = Join-Path $Out 'MiniSwitcher-portable.zip'
+Write-Host "== Zipping to $zip" -ForegroundColor Cyan
+Compress-Archive -Path $app -DestinationPath $zip -Force
+
+$iscc = $null
+$cmd = Get-Command 'iscc.exe' -ErrorAction SilentlyContinue
+if ($cmd) { $iscc = $cmd.Source }
+else {
+  foreach ($p in @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe")) {
+    if (Test-Path $p) { $iscc = $p; break }
+  }
+}
+if ($iscc) {
+  Write-Host '== Building the installer' -ForegroundColor Cyan
+  Run $iscc @("/DAppVersion=$Version", "/DAppDir=$app", "/O$Out", (Join-Path $PSScriptRoot 'installer\MiniSwitcher.iss'))
+} else {
+  Write-Host 'Inno Setup 6 was not found, so no installer was built (the folder and the zip are done). Get it from https://jrsoftware.org/isinfo.php' -ForegroundColor Yellow
+}
+
+Write-Host ''
+Write-Host 'Done:' -ForegroundColor Green
+Get-ChildItem $Out | Where-Object { $_.Name -like 'MiniSwitcher*' } | ForEach-Object { Write-Host "  $($_.FullName)" }

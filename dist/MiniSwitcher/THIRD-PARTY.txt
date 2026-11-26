@@ -1,0 +1,22 @@
+Mini Switcher - third-party components
+======================================
+
+NDI(R) is a registered trademark of Vizrt NDI AB. https://ndi.video
+This program uses the NDI runtime library (Processing.NDI.Lib.x64.dll), which is provided by Vizrt NDI AB
+under the licence that comes with the NDI SDK.
+
+Blackmagic Design DeckLink output uses the Blackmagic Desktop Video driver, which is installed separately
+by the user. DeckLink is a trademark of Blackmagic Design Pty. Ltd. https://www.blackmagicdesign.com
+
+Libraries compiled into switcher.exe:
+
+  cpp-httplib (Yuji Hirose) ........... MIT licence      https://github.com/yhirose/cpp-httplib
+  JSON for Modern C++ (Niels Lohmann) . MIT licence      https://github.com/nlohmann/json
+  stb_truetype, stb_image,
+  stb_image_write (Sean Barrett) ...... public domain / MIT   https://github.com/nothings/stb
+
+The Bitfocus Companion module in companion-module-minis-switcher uses the @companion-module/base library
+(MIT licence) from https://github.com/bitfocus/companion-module-base. Bitfocus and Companion are trademarks
+of Bitfocus AS.
+
+The web interface and multiview use no external libraries.

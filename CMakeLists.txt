@@ -24,6 +24,12 @@ set(DECKLINK_SDK_DIR "" CACHE PATH "DeckLink SDK Win/Include folder (contains De
 add_executable(switcher
   src/main.cpp src/mixer.cpp src/lowerthird.cpp src/ndi_io.cpp src/decklink_out.cpp src/gpu.cpp)
 
+# Link the C++ runtime into the exe, so the target PC does not need the "Visual C++ Redistributable".
+option(MINIS_STATIC_CRT "Link the C++ runtime statically" ON)
+if(MSVC AND MINIS_STATIC_CRT)
+  set_property(TARGET switcher PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 target_include_directories(switcher PRIVATE src third_party "${NDI_SDK_DIR}/Include")
 target_compile_definitions(switcher PRIVATE _WIN32_WINNT=0x0A00 NOMINMAX _CRT_SECURE_NO_WARNINGS)
 if(MSVC)
@@ -74,3 +80,11 @@ add_custom_command(TARGET switcher POST_BUILD
           "${NDI_SDK_DIR}/Bin/x64/Processing.NDI.Lib.x64.dll" $<TARGET_FILE_DIR:switcher>
   COMMAND ${CMAKE_COMMAND} -E copy_directory
           "${CMAKE_SOURCE_DIR}/web" "$<TARGET_FILE_DIR:switcher>/web")
+
+# ---- Packaging: `cmake --install <build folder> --prefix <folder>` writes a complete, ready-to-run copy
+# (this is what package.ps1 and the installer use).
+install(TARGETS switcher RUNTIME DESTINATION .)
+install(FILES "${NDI_SDK_DIR}/Bin/x64/Processing.NDI.Lib.x64.dll" DESTINATION .)
+install(DIRECTORY web DESTINATION .)
+install(FILES launch-multiview.bat README.md THIRD-PARTY.txt DESTINATION .)
+install(DIRECTORY companion-module-minis-switcher DESTINATION . PATTERN "node_modules" EXCLUDE)

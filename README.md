@@ -143,6 +143,13 @@ Open `http://localhost:8080` (or `http://<this-pc>:8080` from another device). A
 | `--config` | switcher.json | saved input assignments, scaling, gain, transitions, volume, lower third |
 | `--web` | web | folder containing `index.html` |
 
+## Package
+
+```
+powershell.exe -ExecutionPolicy Bypass -File "./package.ps1"
+```
+
+
 ## REST API
 
 All POST bodies are JSON; every call returns the full state. Mixes are `1..2`, inputs `1..8`, input `0` = black.

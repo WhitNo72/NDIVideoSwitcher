@@ -8,6 +8,8 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <sstream>
 
 #include "mixer.h"
@@ -23,7 +25,7 @@ static void usage() {
   std::puts(
       "switcher.exe [options]\n"
       "  --port N          web/API port (default 8080)\n"
-      "  --web DIR         web UI folder (default web)\n"
+      "  --web DIR         web UI folder (default: the web folder next to switcher.exe)\n"
       "  --width N --height N   output size of BOTH mixes (default 1920x1080; set each mix separately in the web UI)\n"
       "  --fps F           25, 29.97, 30, 50, 59.94, 60 (default 29.97)\n"
       "  --name PREFIX     NDI output prefix (default MINIS) -> 'MINIS MIX 1', 'MINIS MIX 2'\n"
@@ -31,7 +33,9 @@ static void usage() {
       "  --font FILE       lower-third font (default C:/Windows/Fonts/segoeui.ttf)\n"
       "  --font-bold FILE  lower-third bold font (default C:/Windows/Fonts/segoeuib.ttf)\n"
       "  --graphics DIR    PNG lower-third graphics folder (default graphics)\n"
-      "  --config FILE     settings file (default switcher.json)");
+      "  --config FILE     settings file (default switcher.json, in the data folder)\n"
+      "  --data DIR        folder for switcher.json and graphics (default: next to the exe if that is writable,\n"
+      "                    otherwise %APPDATA%\\MiniSwitcher)");
 }
 
 static void setFps(Format& f, double v) {
@@ -41,24 +45,56 @@ static void setFps(Format& f, double v) {
   else { f.fpsN = (int)std::lround(v); f.fpsD = 1; }
 }
 
+namespace fs = std::filesystem;
+
+// Folder that switcher.exe is in.
+static fs::path exeDir() {
+  wchar_t buf[2048];
+  const DWORD n = GetModuleFileNameW(nullptr, buf, (DWORD)(sizeof(buf) / sizeof(buf[0])));
+  return n > 0 && n < 2048 ? fs::path(buf).parent_path() : fs::current_path();
+}
+
+static bool folderWritable(const fs::path& dir) {
+  std::error_code ec;
+  fs::create_directories(dir, ec);
+  const fs::path probe = dir / ".minis-write-test";
+  {
+    std::ofstream f(probe);
+    if (!f) return false;
+  }
+  fs::remove(probe, ec);
+  return true;
+}
+
+// Where settings (switcher.json) and uploaded PNG graphics live: next to the exe when that folder is writable
+// (a portable copy), otherwise %APPDATA%\MiniSwitcher (an installed copy under Program Files).
+static fs::path dataDir(const fs::path& exe) {
+  if (folderWritable(exe)) return exe;
+  const char* roaming = std::getenv("APPDATA");
+  return roaming ? fs::path(roaming) / "MiniSwitcher" : exe;
+}
+
 int main(int argc, char** argv) {
   SwitcherConfig cfg;
   for (auto& f : cfg.fmt) setFps(f, 29.97);
   int port = 8080;
-  std::string web = "web";
+  std::string web;  // empty: the "web" folder next to switcher.exe
+  std::string dataOverride;
+  bool cfgSet = false, gfxSet = false;  // paths given on the command line are relative to where it was started
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     auto val = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
     if (a == "--port") port = std::atoi(val().c_str());
     else if (a == "--web") web = val();
+    else if (a == "--data") dataOverride = val();
     else if (a == "--width") { const int v = std::atoi(val().c_str()); for (auto& f : cfg.fmt) f.w = v; cfg.fmtFromCli = true; }
     else if (a == "--height") { const int v = std::atoi(val().c_str()); for (auto& f : cfg.fmt) f.h = v; cfg.fmtFromCli = true; }
     else if (a == "--fps") { const double v = std::atof(val().c_str()); for (auto& f : cfg.fmt) setFps(f, v); cfg.fmtFromCli = true; }
     else if (a == "--name") { cfg.ndiPrefix = val(); cfg.ndiFromCli = true; }
     else if (a == "--font") cfg.fontPath = val();
     else if (a == "--font-bold") cfg.fontBoldPath = val();
-    else if (a == "--graphics") cfg.graphicsDir = val();
-    else if (a == "--config") cfg.configPath = val();
+    else if (a == "--graphics") { cfg.graphicsDir = val(); gfxSet = true; }
+    else if (a == "--config") { cfg.configPath = val(); cfgSet = true; }
     else if (a == "--decklink") {
       cfg.cardFromCli = true;
       std::stringstream ss(val());
@@ -66,6 +102,27 @@ int main(int argc, char** argv) {
       int k = 0;
       while (std::getline(ss, t, ',') && k < kMixes) cfg.decklink[k++] = std::atoi(t.c_str());
     } else { usage(); return a == "--help" ? 0 : 1; }
+  }
+
+  // Where things live. The web UI is read from next to the exe; settings and uploaded graphics go to a writable
+  // folder (next to the exe for a portable copy, %APPDATA%\MiniSwitcher for an installed one), so the program
+  // works the same however it is started. Paths given on the command line are resolved against the folder it
+  // was started from, before we move into the data folder.
+  {
+    const fs::path exe = exeDir();
+    if (web.empty()) web = fs::exists(exe / "web") ? (exe / "web").string() : "web";
+    web = fs::absolute(web).string();
+    if (cfgSet) cfg.configPath = fs::absolute(cfg.configPath).string();
+    if (gfxSet) cfg.graphicsDir = fs::absolute(cfg.graphicsDir).string();
+    cfg.fontPath = fs::absolute(cfg.fontPath).string();
+    cfg.fontBoldPath = fs::absolute(cfg.fontBoldPath).string();
+    const fs::path data = fs::absolute(dataOverride.empty() ? dataDir(exe) : fs::path(dataOverride));
+    std::error_code ec;
+    fs::create_directories(data, ec);
+    SetCurrentDirectoryW(data.c_str());  // switcher.json and graphics\ now resolve here
+    std::printf("Web UI: %s\nSettings and graphics: %s\n", web.c_str(), data.string().c_str());
+    if (!fs::exists(fs::path(web) / "index.html"))
+      std::fprintf(stderr, "Warning: %s has no index.html, so the web UI will not load (see --web).\n", web.c_str());
   }
 
   if (!NDIlib_initialize()) {
