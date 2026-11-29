@@ -1,6 +1,6 @@
 {
   "name": "minis-switcher",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "main": "main.js",
   "license": "MIT",
@@ -9,9 +9,9 @@
     "node": "^22.14"
   },
   "dependencies": {
-    "@companion-module/base": "^2.1.0"
+    "@companion-module/base": "^2.2.2"
   },
   "devDependencies": {
-    "@companion-module/tools": "^2.9.1"
+    "@companion-module/tools": "^3.2.1"
   }
 }
