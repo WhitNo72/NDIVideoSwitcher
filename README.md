@@ -10,24 +10,6 @@ A small NDI video switcher in the spirit of the Vizrt Vizrt Mini S.
 - **Web interface** (monitors, buses, transitions, audio, key, input assignment and scaling, lower-third editor with PNG upload)
 - **Bitfocus Companion module** (actions, feedbacks, variables, presets)
 
-## What changed from the first version
-
-| Before | Now |
-|---|---|
-| CPU compositing | **Direct3D 11 on the GPU** (falls back to the Windows WARP software rasteriser if there is no GPU). 1080p60 on two mixes is realistic on an ordinary GPU |
-| Nearest-neighbour stretch | **Bilinear scaling with a per-input mode: fit (letterbox), fill (crop), stretch, or fit with a blurred background** |
-| No audio | **Audio follow video**: the program input's audio goes out with the mix, equal-power crossfade during transitions, fades with FTB, per-input gain, per-mix volume and mute. Sent over NDI and embedded on the DeckLink output |
-| Software timer for every output | A mix with a DeckLink output **runs on the card's own frame clock**, so the NDI and card outputs share it and don't beat against a timer. Mixes without a card use a 1 ms-resolution timer |
-| Text-only lower thirds | Text strap **plus PNG graphics** (upload in the web UI) and an NDI-alpha **downstream key** |
-
-## Limits that remain
-
-- **Not compiled or run yet.** I had no NDI, DeckLink or Windows SDK available, so expect to fix a few compile errors on first build, most likely in `decklink_out.cpp`, whose signatures vary a little between DeckLink SDK versions. The HLSL shader is compiled at start-up, so a shader error is reported in the console on first run.
-- **Not genlocked.** The Mini Monitor has no reference input, so two cards free-run against each other. Each mix is locked to its own card, not to an external reference. A card with a reference input (for example DeckLink Duo/Quad or an 8K Pro) would need the reference-lock calls added.
-- **HTML graphics are not rendered inside the app.** Embedding a browser engine (WebView2/CEF) is a big, separate piece of work. Instead, run any HTML graphics tool that outputs NDI **with alpha** (CasparCG, OBS with the DistroAV plugin, vMix, NDI-capable HTML templates), assign it to an input slot, pick it in the **Key** menu of a mix and press **DSK**.
-- Audio is stereo (multichannel sources are downmixed or you pick a channel pair, see the audio section). The limiter is a simple peak limiter with instant attack, not a look-ahead design, so an extreme sudden overload can still sound slightly harsh. Lower the faders rather than relying on it.
-- Downscaling a large source far below its size (for example 4K into a small box) can alias, because the GPU path uses bilinear sampling without mipmaps. Not an issue for 1080p or 4K to 1080p.
-- The GPU readback adds about one frame of latency. NDI inputs add their own latency on top.
 
 ### Using a video input as the lower third
 
@@ -86,33 +68,8 @@ The input meter is pre-fader, so you can see that a source is alive even when it
 
 **Buffer:** the input jitter buffer (default 100 ms, adjustable). It is the latency the audio path adds on purpose so drift and bursty NDI audio never cause glitches.
 
-### What was fixed in the audio path
 
-| Problem | Fix |
-|---|---|
-| Clock drift between an NDI sender and this PC caused periodic skips | A single continuous cubic resampler per input trims its speed by up to 0.4 % to hold the buffer at its target, so drift is absorbed inaudibly |
-| Resampling 44.1 kHz and other rates was done chunk by chunk and could click | The same resampler converts any source rate to 48 kHz with no chunk boundaries |
-| Only the first two channels were used, and 5.1 sources lost their centre channel | Proper downmix, plus per-input channel/pair select |
-| Hard clipping when inputs were summed | Peak limiter on each mix with a gain-reduction indicator |
-| Clicks on cuts, mutes and fader moves | Every gain change is ramped across the audio block |
-| The key source's audio was never heard | Follows the key (or set its route to `on`) |
-| No way to line audio up with video | Per-input and per-mix delay |
-| Silent failures | Per-input underrun counters and a DeckLink underrun counter in the UI |
-
-## What you need
-
-| Item | Where |
-|---|---|
-| Windows 10/11 x64, Visual Studio 2022 (Desktop C++ workload) and CMake 3.16+ | |
-| NDI SDK (v5 or v6) | https://ndi.video/for-developers/ndi-sdk/ |
-| Blackmagic Desktop Video (driver) and the DeckLink SDK, only for card output. The SDK ships `DeckLinkAPI.idl`; the build runs MIDL on it for you | https://www.blackmagicdesign.com/developer/ |
-| `httplib.h` (cpp-httplib) | https://github.com/yhirose/cpp-httplib, put in `third_party/` |
-| `nlohmann/json.hpp` | https://github.com/nlohmann/json (single header), put in `third_party/nlohmann/` |
-| `stb_truetype.h`, `stb_image.h`, `stb_image_write.h` | https://github.com/nothings/stb, put in `third_party/` |
-
-No font download is needed: the lower third uses Segoe UI from `C:\Windows\Fonts` (override with `--font` and `--font-bold`).
-
-## Build
+## Build From Source
 
 Open "x64 Native Tools Command Prompt for VS 2026" and run:
 
@@ -143,7 +100,7 @@ Open `http://localhost:8080` (or `http://<this-pc>:8080` from another device). A
 | `--config` | switcher.json | saved input assignments, scaling, gain, transitions, volume, lower third |
 | `--web` | web | folder containing `index.html` |
 
-## Package
+## Package From Source
 
 ```
 powershell.exe -ExecutionPolicy Bypass -File "./package.ps1"
@@ -192,17 +149,3 @@ If the module does not appear, open the Companion log with debug switched on. Th
 Most dropdowns can be switched to an expression in Companion 5, for example to choose the input from a local variable. Text fields for the lower third accept variables.
 
 Companion's **Generic HTTP** module also works against the REST endpoints above.
-
-## Layout
-
-```
-src/gpu.*           Direct3D 11 compositor: scaling, dissolve/wipe, DSK, lower third, FTB
-src/ndi_io.*        NDI finder, receiver (video + audio), sender
-src/audio.h         per-input drift-correcting resampling ring, delay line, limiter, per-mix FIFO
-src/decklink_out.*  DeckLink scheduled video + audio output, card-driven clock (stub without SDK)
-src/lowerthird.*    text strap (stb_truetype) and PNG graphics
-src/mixer.*         switcher engine: buses, transitions, audio mix, state, thumbnails, config
-src/main.cpp        arguments + REST server
-web/index.html      control UI
-companion-module-minis-switcher/   Bitfocus Companion module
-```
