@@ -20,6 +20,7 @@
 #include "stream.h"
 #include "spout_in.h"
 #include "audio_in.h"
+#include "usb_in.h"
 
 struct SwitcherConfig {
   std::array<Format, kMixes> fmt;  // output format of each mix
@@ -81,6 +82,10 @@ class Switcher {
   bool setRtmpIn(int slot, const nlohmann::json& j, std::string& err);
   // Spout (Windows GPU texture sharing) into an input slot. {"action":"start"|"stop", "name", "alpha", "flip"}.
   bool setSpoutIn(int slot, const nlohmann::json& j, std::string& err);
+  // USB camera into an input slot. {"action":"start"|"stop", "id", "name", "width", "height", "fps" (0 = automatic),
+  // "mirror" (flip left to right; applies at once),
+  // "audioId", "audioName" (a sound device to use with it, "" = none)}.
+  bool setUsbIn(int slot, const nlohmann::json& j, std::string& err);
   // External audio input (sound card / Dante Virtual Soundcard) 1..kExtAudio. Any subset of
   // {"label", "device" (endpoint id, "" = off), "deviceName", "chans":"1-2"|"3", "gain", "pan", "mute",
   //  "delayMs", "route":{"1":"afv|on|off","2":...}, "follow": 0..kSlots (the input whose video afv follows)}.
@@ -105,7 +110,18 @@ class Switcher {
     SpoutSettings spoutCfg;
     bool spoutWanted = false;
     std::unique_ptr<SpoutReceiver> spoutIn;  // also after rx
+    UsbCamSettings usbCfg;
+    std::string usbAudioId, usbAudioName;    // sound device used with the camera ("" = none)
+    bool usbWanted = false;
+    std::unique_ptr<UsbCamReceiver> usbIn;   // also after rx
+    std::unique_ptr<AudioCapture> usbAudio;  // writes into rx.audio()
   };
+  // The parts of a slot's USB camera, taken out under rtmpMu_ and stopped after it is released.
+  struct UsbParts {
+    std::unique_ptr<UsbCamReceiver> cam;
+    std::unique_ptr<AudioCapture> audio;
+  };
+  UsbParts takeUsb(Slot& s);  // caller holds rtmpMu_
   struct ExtAudio {  // an audio-only strip fed by a sound device
     std::string label;
     std::string device, deviceName;    // endpoint id and its name ("" = off); guarded by extMu_
@@ -158,6 +174,7 @@ class Switcher {
   nlohmann::json streamJson(Mix& mx);
   nlohmann::json rtmpJson(Slot& s);
   nlohmann::json spoutJson(Slot& s);
+  nlohmann::json usbJson(Slot& s);
   void openExt(ExtAudio& x);  // starts, restarts or stops its capture to match x.device (caller holds extMu_)
   FramePtr inputFrame(int input);
   void mixLoop(int m);

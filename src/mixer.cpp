@@ -231,6 +231,13 @@ void Switcher::start() {
       go["action"] = "start";
       if (!setSpoutIn(i + 1, go, e)) std::fprintf(stderr, "[spout] input %d did not start: %s\n", i + 1, e.c_str());
     }
+  for (int i = 0; i < kSlots; i++)  // USB cameras likewise
+    if (slots_[i].usbWanted) {
+      std::string e;
+      json go = json::object();
+      go["action"] = "start";
+      if (!setUsbIn(i + 1, go, e)) std::fprintf(stderr, "[usb] input %d did not start: %s\n", i + 1, e.c_str());
+    }
   {  // external audio inputs that have a device
     std::lock_guard<std::mutex> l(extMu_);
     for (auto& x : ext_) openExt(x);
@@ -780,15 +787,18 @@ bool Switcher::setInput(int slot, const json& j) {
     if (!s.source.empty()) {  // an NDI source replaces an RTMP input
       std::unique_ptr<StreamIn> old;
       std::unique_ptr<SpoutReceiver> oldSp;
+      UsbParts oldUsb;
       {
         std::lock_guard<std::mutex> l(rtmpMu_);
         old = std::move(s.rtmpIn);
         oldSp = std::move(s.spoutIn);
+        oldUsb = takeUsb(s);
         s.rtmpWanted = false;
         s.spoutWanted = false;
       }
       old.reset();
       oldSp.reset();  // joins its threads: done outside the lock so the web page's state polling is not held up
+      oldUsb = UsbParts();
     }
     s.rx.connect(s.source);
   }
@@ -868,6 +878,7 @@ bool Switcher::setRtmpIn(int slot, const json& j, std::string& err) {
   StreamInSettings cfg;
   std::unique_ptr<StreamIn> old;
   std::unique_ptr<SpoutReceiver> oldSp;
+  UsbParts oldUsb;
   {
     std::lock_guard<std::mutex> l(rtmpMu_);
     s.rtmpCfg = rtmpSettingsFrom(j, s.rtmpCfg);
@@ -876,11 +887,13 @@ bool Switcher::setRtmpIn(int slot, const json& j, std::string& err) {
     if (action == "start") {
       oldSp = std::move(s.spoutIn);
       s.spoutWanted = false;
+      oldUsb = takeUsb(s);
     }
     if (action == "stop") s.rtmpWanted = false;
   }
   old.reset();
   oldSp.reset();  // stopping joins its threads, so it is done outside the lock; it must be gone before a new one listens
+  oldUsb = UsbParts();
   bool ok = true;
   if (action == "start") {
     s.source.clear();  // the slot now takes its picture from RTMP, not NDI
@@ -909,6 +922,7 @@ bool Switcher::setSpoutIn(int slot, const json& j, std::string& err) {
   SpoutSettings cfg;
   std::unique_ptr<SpoutReceiver> old;
   std::unique_ptr<StreamIn> oldRtmp;
+  UsbParts oldUsb;
   {
     std::lock_guard<std::mutex> l(rtmpMu_);
     if (j.contains("name") && j["name"].is_string()) s.spoutCfg.name = j["name"].get<std::string>();
@@ -919,11 +933,13 @@ bool Switcher::setSpoutIn(int slot, const json& j, std::string& err) {
     if (action == "start") {
       oldRtmp = std::move(s.rtmpIn);
       s.rtmpWanted = false;
+      oldUsb = takeUsb(s);
     }
     if (action == "stop") s.spoutWanted = false;
   }
   old.reset();  // joins the receiver thread: outside the lock
   oldRtmp.reset();
+  oldUsb = UsbParts();
   bool ok = true;
   if (action == "start") {
     s.source.clear();  // the slot now takes its picture from Spout, not NDI
@@ -937,6 +953,128 @@ bool Switcher::setSpoutIn(int slot, const json& j, std::string& err) {
   }
   save();
   return ok;
+}
+
+Switcher::UsbParts Switcher::takeUsb(Slot& s) {
+  UsbParts p;
+  p.cam = std::move(s.usbIn);
+  p.audio = std::move(s.usbAudio);
+  s.usbWanted = false;
+  return p;
+}
+
+bool Switcher::setUsbIn(int slot, const json& j, std::string& err) {
+  err.clear();
+  if (slot < 1 || slot > kSlots) {
+    err = "No such input.";
+    return false;
+  }
+  Slot& s = slots_[slot - 1];
+  const std::string action = jstr(j, "action", "");
+  UsbCamSettings cfg;
+  std::string audId, audName;
+  bool audioChanged = false, running = false;
+  UsbParts old;
+  std::unique_ptr<StreamIn> oldRtmp;
+  std::unique_ptr<SpoutReceiver> oldSp;
+  // device lists first, outside the lock: the first look at a new camera opens it to read its formats
+  const auto cams = j.contains("id") ? usbCameras() : std::vector<UsbCamInfo>();
+  const auto auds = j.contains("audioId") ? audioCaptureDevices() : std::vector<AudioDeviceInfo>();
+  {
+    std::lock_guard<std::mutex> l(rtmpMu_);
+    if (j.contains("id") && j["id"].is_string()) {
+      s.usbCfg.id = j["id"].get<std::string>();
+      s.usbCfg.name.clear();
+      for (const auto& c : cams)  // remember its name too, to find it if it moves to another USB port
+        if (c.id == s.usbCfg.id) s.usbCfg.name = c.name;
+    }
+    if (j.contains("name") && j["name"].is_string() && s.usbCfg.name.empty()) s.usbCfg.name = j["name"].get<std::string>();
+    if (j.contains("width")) s.usbCfg.w = std::clamp(j["width"].get<int>(), 0, 7680);
+    if (j.contains("height")) s.usbCfg.h = std::clamp(j["height"].get<int>(), 0, 4320);
+    if (j.contains("fps")) s.usbCfg.fps = std::clamp(j["fps"].get<double>(), 0.0, 240.0);
+    if (j.contains("mirror") && j["mirror"].is_boolean()) {  // also applies at once to a running camera
+      s.usbCfg.mirror = j["mirror"].get<bool>();
+      if (s.usbIn) s.usbIn->setMirror(s.usbCfg.mirror);
+    }
+    if (j.contains("audioId") && j["audioId"].is_string()) {
+      const std::string id = j["audioId"].get<std::string>();
+      audioChanged = id != s.usbAudioId;
+      s.usbAudioId = id;
+      s.usbAudioName.clear();
+      if (j.contains("audioName") && j["audioName"].is_string()) s.usbAudioName = j["audioName"].get<std::string>();
+      for (const auto& d : auds)
+        if (d.id == id) s.usbAudioName = d.name;
+      if (id.empty()) s.usbAudioName.clear();
+    }
+    cfg = s.usbCfg;
+    audId = s.usbAudioId;
+    audName = s.usbAudioName;
+    running = s.usbIn != nullptr;
+    if (action == "start" || action == "stop") old = takeUsb(s);
+    else if (audioChanged && running) old.audio = std::move(s.usbAudio);  // the sound device changed while running
+    if (action == "start") {
+      oldRtmp = std::move(s.rtmpIn);
+      oldSp = std::move(s.spoutIn);
+      s.rtmpWanted = false;
+      s.spoutWanted = false;
+    }
+  }
+  old = UsbParts();  // joins their threads: outside the lock
+  oldRtmp.reset();
+  oldSp.reset();
+  auto openAudio = [&]() -> std::unique_ptr<AudioCapture> {
+    if (audId.empty() && audName.empty()) return nullptr;
+    auto a = std::make_unique<AudioCapture>(s.rx.audio());
+    a->start(audId, audName, 0, 1);  // channels 1-2; a mono microphone is used on both sides
+    return a;
+  };
+  bool ok = true;
+  if (action == "start") {
+    s.source.clear();  // the slot now takes its picture from the camera, not NDI
+    s.rx.connect("");
+    Slot* sp = &s;
+    auto cam = std::make_unique<UsbCamReceiver>([sp](FramePtr f) { sp->rx.feedVideo(std::move(f)); });
+    ok = cam->start(cfg, err);
+    auto aud = ok ? openAudio() : nullptr;
+    std::lock_guard<std::mutex> l(rtmpMu_);
+    if (ok) {
+      s.usbIn = std::move(cam);
+      s.usbAudio = std::move(aud);
+    }
+    s.usbWanted = ok;
+  } else if (action.empty() && audioChanged && running) {
+    auto aud = openAudio();
+    std::lock_guard<std::mutex> l(rtmpMu_);
+    if (s.usbIn) s.usbAudio = std::move(aud);
+  }
+  save();
+  return ok;
+}
+
+json Switcher::usbJson(Slot& s) {
+  UsbCamSettings c;
+  std::string audId, audName, fmt;
+  StreamStatus ss, as;
+  bool active = false, audio = false;
+  {
+    std::lock_guard<std::mutex> l(rtmpMu_);
+    c = s.usbCfg;
+    audId = s.usbAudioId;
+    audName = s.usbAudioName;
+    if (s.usbIn) {
+      active = true;
+      ss = s.usbIn->status();
+      fmt = s.usbIn->format();
+    }
+    if (s.usbAudio) {
+      audio = true;
+      as = s.usbAudio->status();
+    }
+  }
+  return json{{"id", c.id}, {"name", c.name}, {"width", c.w}, {"height", c.h}, {"fps", c.fps}, {"mirror", c.mirror},
+              {"audioId", audId}, {"audioName", audName}, {"active", active},
+              {"state", active ? ss.state : std::string("idle")}, {"error", ss.error}, {"format", fmt},
+              {"audioState", audio ? as.state : std::string("idle")}, {"audioError", as.error}};
 }
 
 json Switcher::spoutJson(Slot& s) {
@@ -1034,11 +1172,18 @@ json Switcher::state() {
            {"chan", kChanNames[slots_[i].chan.load()]}, {"delayMs", slots_[i].delayMs.load()},
            {"route", route}, {"underruns", st.under}, {"overruns", st.over},
            {"connected", slots_[i].rx.connected()}, {"alpha", f ? f->alpha : false},
-           {"w", f ? f->w : 0}, {"h", f ? f->h : 0}, {"rtmp", rtmpJson(slots_[i])}, {"spout", spoutJson(slots_[i])}});
+           {"w", f ? f->w : 0}, {"h", f ? f->h : 0}, {"rtmp", rtmpJson(slots_[i])}, {"spout", spoutJson(slots_[i])},
+           {"usb", usbJson(slots_[i])}});
     }
   }
   j["ffmpeg"] = {{"found", !ffmpeg_.empty()}, {"path", ffmpeg_}};
   j["spout"] = {{"available", spoutAvailable()}, {"senders", spoutSenders()}};
+  j["usbCameras"] = json::array();
+  for (const auto& c : usbCameras()) {
+    json fl = json::array();
+    for (const auto& f : c.formats) fl.push_back({{"w", f.w}, {"h", f.h}, {"fps", f.fps}, {"codec", f.codec}});
+    j["usbCameras"].push_back({{"id", c.id}, {"name", c.name}, {"formats", fl}});
+  }
   j["audioDevices"] = json::array();
   for (const auto& d : audioCaptureDevices())
     j["audioDevices"].push_back({{"id", d.id}, {"name", d.name}, {"channels", d.channels}, {"rate", d.rate}});
@@ -1167,7 +1312,12 @@ void Switcher::save() {
                           {"route", json::array({kRouteNames[s.route[0].load()], kRouteNames[s.route[1].load()]})},
                           {"rtmp", rtmpSettingsJson(s.rtmpCfg)}, {"rtmpActive", s.rtmpWanted},
                           {"spout", json{{"name", s.spoutCfg.name}, {"alpha", s.spoutCfg.alpha}, {"flip", s.spoutCfg.flip}}},
-                          {"spoutActive", s.spoutWanted}});
+                          {"spoutActive", s.spoutWanted},
+                          {"usb", json{{"id", s.usbCfg.id}, {"name", s.usbCfg.name}, {"width", s.usbCfg.w},
+                                       {"height", s.usbCfg.h}, {"fps", s.usbCfg.fps},
+                                       {"mirror", s.usbCfg.mirror}, {"audioId", s.usbAudioId},
+                                       {"audioName", s.usbAudioName}}},
+                          {"usbActive", s.usbWanted}});
   j["ext"] = json::array();
   {
     std::lock_guard<std::mutex> el(extMu_);
@@ -1222,6 +1372,18 @@ void Switcher::load() {
           slots_[i].spoutCfg.flip = sp.value("flip", false);
         }
         slots_[i].spoutWanted = j["slots"][i].value("spoutActive", false);
+        if (j["slots"][i].contains("usb") && j["slots"][i]["usb"].is_object()) {
+          const json& u = j["slots"][i]["usb"];
+          slots_[i].usbCfg.id = u.value("id", std::string());
+          slots_[i].usbCfg.name = u.value("name", std::string());
+          slots_[i].usbCfg.w = u.value("width", 0);
+          slots_[i].usbCfg.h = u.value("height", 0);
+          slots_[i].usbCfg.fps = u.value("fps", 0.0);
+          slots_[i].usbCfg.mirror = u.value("mirror", false);
+          slots_[i].usbAudioId = u.value("audioId", std::string());
+          slots_[i].usbAudioName = u.value("audioName", std::string());
+        }
+        slots_[i].usbWanted = j["slots"][i].value("usbActive", false);
         if (j["slots"][i].contains("route"))
           for (int m = 0; m < kMixes && m < (int)j["slots"][i]["route"].size(); m++)
             slots_[i].route[m] = routeFromName(j["slots"][i]["route"][m].get<std::string>());

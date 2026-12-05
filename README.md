@@ -2,19 +2,19 @@
 
 A small NDI video switcher in the spirit of the Vizrt Vizrt Mini S.
 
-- 8 NDI input slots (any NDI source on the network), video **and stereo audio**
+- 8 input slots, each fed by an NDI source on the network, a **USB camera or capture device**, an RTMP / SRT stream or Spout, with video **and stereo audio**
 - **4 external audio inputs** from any Windows sound device (Dante Virtual Soundcard, USB desks, audio interfaces), with any channel or pair, and a route that can follow a chosen camera
 - **2 independent mix outputs**, each with Program / Preview, CUT, AUTO (dissolve or wipe), fade-to-black, and **its own resolution, frame rate and DeckLink card**
 - Each mix is published as an **NDI source** (`MINIS MIX 1`, `MINIS MIX 2`, video + audio) and can also drive a **Blackmagic DeckLink Mini Monitor** with embedded audio (mix 1 on device 0, mix 2 on device 1)
 - **Lower third**: the built-in two-line text strap, your own **PNG graphics** (with transparency), or **any video input** (for example an NDI graphics feed with alpha). Each mix shows or hides it independently with a slide/fade animation
 - **Downstream key (DSK)** per mix from any NDI input that carries alpha. This is how you bring in animated or HTML graphics (see below)
-- **Web interface** (monitors, buses, transitions, audio, key, input assignment and scaling, lower-third editor with PNG upload)
+- **Web interface** with one tab per job: **Switcher** (monitors, buses, transitions, key), **Audio** (the mixing console), **Inputs** (what feeds each input: NDI, RTMP / SRT or Spout, plus scaling, sound-card inputs and NDI discovery), **Outputs** (format, DeckLink card and NDI name of each mix, and streaming) and **Lower third**
 - **Bitfocus Companion module** (actions, feedbacks, variables, presets)
 
 
 ### Using a video input as the lower third
 
-In the **Inputs & Lower third** tab, set **Source** to the input that carries your graphics and press **Apply**. Then use **Show / Hide on Mix 1 / Mix 2** (or the LT button on each mix, or the Companion LT button) to put it on or take it off a mix. A video input is laid over the whole frame and fades in and out. If the source carries alpha (NDI BGRA, as sent by CasparCG, OBS with the DistroAV plugin, vMix and similar), only the graphic shows; a source without alpha is shown opaque, so it needs to be a key/fill feed. Audio from that input follows the lower third (set its route to `off` if you do not want it). Set Source back to **Built-in** to return to the text strap or PNG. The downstream key (DSK) is a separate layer, so you can run both at once.
+In the **Lower third** tab, set **Source** to the input that carries your graphics and press **Apply**. Then use **Show / Hide on Mix 1 / Mix 2** (or the LT button on each mix, or the Companion LT button) to put it on or take it off a mix. A video input is laid over the whole frame and fades in and out. If the source carries alpha (NDI BGRA, as sent by CasparCG, OBS with the DistroAV plugin, vMix and similar), only the graphic shows; a source without alpha is shown opaque, so it needs to be a key/fill feed. Audio from that input follows the lower third (set its route to `off` if you do not want it). Set Source back to **Built-in** to return to the text strap or PNG. The downstream key (DSK) is a separate layer, so you can run both at once.
 
 ## Multiview
 
@@ -28,9 +28,22 @@ Open `http://localhost:8080/multiview.html` on that screen and press **F** (or d
 
 Add options to the address: `?quality=low|normal|high` (default `normal`; use `low` on a slow PC or `high` for a sharper picture) and `?meters=0` to hide the meters. The page asks the switcher for JPEG previews, so it works from any PC on the network (use the switcher's IP address instead of `localhost`). The switcher reuses each encoded preview for every viewer, so extra screens cost very little.
 
+## USB cameras and capture devices
+
+Any input can take its picture from a camera connected to this PC: a webcam, an HDMI or SDI to USB capture dongle, an Elgato Cam Link, a USB PTZ camera, or a virtual camera. On the **Inputs** tab set the input's **Source** to **USB camera / capture device**, then choose:
+
+- **Camera**: every video capture device Windows can see.
+- **Format**: **Automatic** picks the largest size up to 1920 x 1080 at the highest frame rate the camera offers there, or choose one of the camera's own formats (size, frame rate and its encoding, such as MJPG, YUY2 or NV12). MJPG is decoded for you. For the same size and rate an uncompressed format is preferred, as it needs no decoding.
+- **Mirror**: flips the picture left to right, for example for a camera that faces the presenter or a confidence feed. It takes effect at once, while the camera is running too.
+- **Sound** (optional): a recording device to use as this input's sound, such as the webcam's own microphone or a capture dongle's HDMI audio. When you pick a camera, a sound device with a matching name is chosen for you if there is one. Its level, routing and delay are on the input's strip on the Audio tab, like any other input. It can be changed while the camera is running.
+
+Press **Start**. The camera takes the input over from NDI, a stream or Spout, and choosing an NDI source again stops it. A camera that is unplugged is picked up again when it comes back (on another USB port too). It starts again by itself when the program starts if it was running when you closed it.
+
+Windows must let desktop programs use cameras: **Settings > Privacy & security > Camera > Let desktop apps access your camera** (and the microphone setting for its sound). Several programs can use one camera at the same time on Windows 10 and 11, but some capture devices allow only one.
+
 ## Input scaling
 
-Each input has a scaling mode in the **Inputs & Lower third** tab, used whenever its picture is not the same shape as the output:
+Each input has a scaling mode on its card in the **Inputs** tab, used whenever its picture is not the same shape as the output:
 
 | Mode | What you get |
 |---|---|
@@ -43,7 +56,7 @@ The blur slider (0 to 100) next to the last mode sets how soft that background i
 
 ## Output settings
 
-Each mix has its own output format. Open the **Output** tab to change, while the program is running: for **each mix** the resolution (720p, 1080p, 1440p, 4K UHD or a custom even size), the frame rate (23.976 to 60) and the DeckLink card that drives it (or none), and for both the NDI output name. For example, Mix 1 can be 1080p29.97 on a DeckLink card for the main screen while Mix 2 is 720p25 over NDI for a stream. **Copy Mix 1 format to Mix 2** is there for the usual case of wanting them the same.
+Each mix has its own output format. Open the **Outputs** tab to change, while the program is running: for **each mix** the resolution (720p, 1080p, 1440p, 4K UHD or a custom even size), the frame rate (23.976 to 60) and the DeckLink card that drives it (or none), and for both the NDI output name. For example, Mix 1 can be 1080p29.97 on a DeckLink card for the main screen while Mix 2 is 720p25 over NDI for a stream. **Copy Mix 1 format to Mix 2** is there for the usual case of wanting them the same.
 
 **Apply** restarts only the mixes whose settings changed (about a second each); the other mix keeps running, and inputs stay connected. Receivers pick restarted NDI sources up again by themselves. If the GPU cannot allocate a new size, that mix returns to its previous format and the reason is shown. The settings are saved in `switcher.json` and used at the next start; files saved by earlier versions (one format for both mixes) still load. The lower third is drawn at each mix's own resolution, so it stays sharp on both.
 
@@ -71,7 +84,7 @@ The input meter is pre-fader, so you can see that a source is alive even when it
 
 ### External audio inputs (sound cards, Dante)
 
-Four **EXT** strips (purple, between the inputs and the mix masters) take sound from any recording device in Windows, without a video input: **Dante Virtual Soundcard**, a mixing desk's USB audio, an audio interface or line-in. Set them up in the **External audio inputs** panel under the console:
+Four **EXT** strips (purple, between the inputs and the mix masters on the Audio tab) take sound from any recording device in Windows, without a video input: **Dante Virtual Soundcard**, a mixing desk's USB audio, an audio interface or line-in. Set them up in the **External audio inputs** panel on the **Inputs** tab; a strip appears on the Audio tab once it has a device:
 
 - **Device**: any active recording device. Choose `(off)` to close it. The device is remembered by its Windows id and its name, so a USB device that is plugged back in (or a reinstalled Dante Virtual Soundcard) is found again, and one that disappears or restarts is reopened by itself.
 - **Channels** (the menu at the top of the strip): a pair (`Ch 1-2`, `Ch 3-4`, ...) or a single channel in mono on both sides (`Ch 5 (mono)`). The menu lists every channel the device offers, up to 64.
@@ -137,6 +150,7 @@ All POST bodies are JSON; every call returns the full state. Mixes are `1..2`, i
 | `POST /api/mix/{m}/audio` | `{"volume":0..4}`, `{"mute":true\|false\|"toggle"}`, `{"delayMs":0..500}`; `{}` toggles mute |
 | `POST /api/lt` | `{"line1","line2","accent","bg","text","bgAlpha","position","marginX","marginBottom","graphic":"file.png","mode":"strap"\|"fullscreen","input":0..8}` |
 | `POST /api/input/{slot}` | `{"label","source","fit":"fit"\|"fill"\|"stretch"\|"blur","blur":0..100,"gain":0..4,"pan":-1..1,"mute":true\|false\|"toggle","chan":"auto"\|"1"\|"2"\|"3-4"\|"5-6"\|"7-8","delayMs":0..500,"route":{"1":"afv"\|"on"\|"off","2":"afv"}}` |
+| `POST /api/input/{slot}/usb` | `{"action":"start"|"stop","id","width","height","fps","mirror","audioId"}`\|"stop","id","width","height","fps","audioId"}`: USB camera (`width`/`height`/`fps` 0 = automatic, `audioId` "" = no sound). Cameras and their formats are listed in the state as `usbCameras`, sound devices as `audioDevices` |
 | `GET /api/meters` | audio peaks: `{"inputs":[[l,r]...],"mixes":[[l,r,limiterDb]...]}` (poll about 10 Hz) |
 | `POST /api/audio` | `{"latencyMs":40..500}` input jitter buffer |
 | `POST /api/output` | `{"ndiPrefix":"MINIS","mixes":[{"width":1920,"height":1080,"fps":29.97,"decklink":0},{"width":1280,"height":720,"fps":25,"decklink":-1}]}`. Any subset; a `null` entry leaves that mix alone; flat `width`/`height`/`fps` apply to both mixes. Only changed mixes restart; 400 with `outputError` in the state if one fails |

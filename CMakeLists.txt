@@ -22,7 +22,7 @@ set(NDI_SDK_DIR "C:/Program Files/NDI/NDI 6 SDK" CACHE PATH "Root of the NDI SDK
 set(DECKLINK_SDK_DIR "" CACHE PATH "DeckLink SDK Win/Include folder (contains DeckLinkAPI.idl). Optional.")
 
 add_executable(switcher
-  src/main.cpp src/mixer.cpp src/lowerthird.cpp src/ndi_io.cpp src/decklink_out.cpp src/gpu.cpp src/stream.cpp src/spout_in.cpp src/audio_in.cpp)
+  src/main.cpp src/mixer.cpp src/lowerthird.cpp src/ndi_io.cpp src/decklink_out.cpp src/gpu.cpp src/stream.cpp src/spout_in.cpp src/audio_in.cpp src/usb_in.cpp)
 
 # Link the C++ runtime into the exe, so the target PC does not need the "Visual C++ Redistributable".
 option(MINIS_STATIC_CRT "Link the C++ runtime statically" ON)
@@ -39,7 +39,8 @@ endif()
 find_package(Threads REQUIRED)
 target_link_libraries(switcher PRIVATE Threads::Threads
   "${NDI_SDK_DIR}/Lib/x64/Processing.NDI.Lib.x64.lib"
-  d3d11 dxgi d3dcompiler winmm ws2_32 ole32 oleaut32 avrt)
+  d3d11 dxgi d3dcompiler winmm ws2_32 ole32 oleaut32 avrt
+  mfplat mf mfreadwrite mfuuid)
 
 # Spout input (optional): point SPOUT_SDK_DIR at the Spout2 folder (the one containing SPOUTSDK/).
 set(SPOUT_SDK_DIR "" CACHE PATH "Spout2 SDK folder (contains SPOUTSDK/). Optional: enables the Spout input.")

@@ -248,6 +248,17 @@ int main(int argc, char** argv) {
         reply(res, sw.setInput(std::stoi(req.matches[1]), body(req)));
       });
 
+      // POST /api/input/{1..8}/usb  {"action":"start|stop","id","width","height","fps","mirror","audioId"}: USB camera.
+      // The cameras and their formats are in /api/state (usbCameras).
+      svr.Post(R"(/api/input/(\d+)/usb)", [&](const httplib::Request& req, httplib::Response& res) {
+        std::string err;
+        const bool ok = sw.setUsbIn(std::stoi(req.matches[1]), body(req), err);
+        json s = sw.state();
+        if (!err.empty()) s["error"] = err;
+        res.status = ok ? 200 : 400;
+        res.set_content(s.dump(), "application/json");
+      });
+
       // POST /api/ext/{1..4}  external (sound card) audio input: {label, device, chans:"1-2"|"3", gain, pan,
       // mute: true|false|"toggle", delayMs, route:{"1":"afv|on|off"}, follow: 0..8}. The device list is in /api/state.
       svr.Post(R"(/api/ext/(\d+))", [&](const httplib::Request& req, httplib::Response& res) {

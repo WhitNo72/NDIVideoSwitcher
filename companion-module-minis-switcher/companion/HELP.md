@@ -26,7 +26,7 @@ Most dropdowns can also be switched to an expression, for example to pick the in
 
 ## Feedbacks
 
-Input on program or preview, transition running, fade to black, lower third shown, key on, mix muted, input muted, input audio route, external audio muted, external audio route, input has signal, mix is streaming, RTMP input is receiving.
+Input on program or preview, transition running, fade to black, lower third shown, key on, mix muted, input muted, input audio route, external audio muted, external audio route, input has signal, mix is streaming, RTMP input is receiving, USB camera input is receiving.
 
 ## Variables
 
@@ -34,4 +34,4 @@ Input on program or preview, transition running, fade to black, lower third show
 
 ## Presets
 
-Program and preview buttons for every input on both mixes, CUT, AUTO, FTB, LT, DSK, MUTE and a transition readout for each mix, a mute button per input and per external audio input, and a Streaming section with a start / stop button for each mix's stream and each RTMP input.
+Program and preview buttons for every input on both mixes, CUT, AUTO, FTB, LT, DSK, MUTE and a transition readout for each mix, a mute button per input and per external audio input, and a Streaming section with a start / stop button for each mix's stream and each RTMP input and USB camera input.

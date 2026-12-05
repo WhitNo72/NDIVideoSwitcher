@@ -29,7 +29,7 @@ const WHITE = combineRgb(255, 255, 255)
 const BLACK = combineRgb(0, 0, 0)
 const GREY = combineRgb(37, 44, 54)
 
-const FEEDBACK_IDS = ['program', 'preview', 'transition_active', 'ftb', 'lt', 'dsk', 'mute', 'in_mute', 'route_is', 'input_connected', 'stream_live', 'rtmp_in_live', 'spout_in_live', 'ext_mute', 'ext_route_is']
+const FEEDBACK_IDS = ['program', 'preview', 'transition_active', 'ftb', 'lt', 'dsk', 'mute', 'in_mute', 'route_is', 'input_connected', 'stream_live', 'rtmp_in_live', 'spout_in_live', 'usb_in_live', 'ext_mute', 'ext_route_is']
 
 // Option fields. Dropdowns that pick a keyword (toggle/on/off, route mode, ...) opt out of expression mode.
 const mixOpt = () => ({ type: 'dropdown', id: 'mix', label: 'Mix', default: 1, choices: mixChoices })
@@ -152,6 +152,8 @@ export default class SwitcherInstance extends InstanceBase {
 			v[`input${i.slot}_rtmp`] = r && r.active ? (r.state === 'live' ? 'LIVE' : 'Waiting') : 'Off'
 			const sp = i.spout
 			v[`input${i.slot}_spout`] = sp && sp.active ? (sp.state === 'live' ? 'LIVE' : 'Waiting') : 'Off'
+			const u = i.usb
+			v[`input${i.slot}_usb`] = u && u.active ? (u.state === 'live' ? 'LIVE' : 'Waiting') : 'Off'
 		}
 		for (const x of s.ext ?? []) {
 			v[`ext${x.id}_label`] = x.label
@@ -222,6 +224,24 @@ export default class SwitcherInstance extends InstanceBase {
 					const i = num(a.options.input)
 					const on = a.options.state === 'toggle' ? !this.state?.inputs?.[i - 1]?.rtmp?.active : a.options.state === 'on'
 					return this.call(`input/${i}/rtmp`, { action: on ? 'start' : 'stop' })
+				},
+			},
+			usb_in: {
+				name: 'USB camera input start / stop (uses the camera chosen on the Inputs tab)',
+				options: [inputOpt(sourceChoices), stateOpt()],
+				callback: async (a) => {
+					const i = num(a.options.input)
+					const on = a.options.state === 'toggle' ? !this.state?.inputs?.[i - 1]?.usb?.active : a.options.state === 'on'
+					return this.call(`input/${i}/usb`, { action: on ? 'start' : 'stop' })
+				},
+			},
+			usb_mirror: {
+				name: 'USB camera mirror (flip left to right)',
+				options: [inputOpt(sourceChoices), stateOpt()],
+				callback: async (a) => {
+					const i = num(a.options.input)
+					const on = a.options.state === 'toggle' ? !this.state?.inputs?.[i - 1]?.usb?.mirror : a.options.state === 'on'
+					return this.call(`input/${i}/usb`, { mirror: on })
 				},
 			},
 			spout_in: {
@@ -441,6 +461,13 @@ export default class SwitcherInstance extends InstanceBase {
 				options: [inputOpt(sourceChoices)],
 				callback: (f) => this.state?.inputs?.[num(f.options.input) - 1]?.rtmp?.state === 'live',
 			},
+			usb_in_live: {
+				type: 'boolean',
+				name: 'USB camera input is receiving',
+				defaultStyle: { bgcolor: combineRgb(0, 80, 40), color: WHITE },
+				options: [inputOpt(sourceChoices)],
+				callback: (f) => this.state?.inputs?.[num(f.options.input) - 1]?.usb?.state === 'live',
+			},
 			spout_in_live: {
 				type: 'boolean',
 				name: 'Spout input is receiving',
@@ -535,6 +562,7 @@ export default class SwitcherInstance extends InstanceBase {
 			defs[`input${i}_label`] = { name: `Input ${i} label` }
 			defs[`input${i}_rtmp`] = { name: `Input ${i} RTMP state (LIVE / Waiting / Off)` }
 			defs[`input${i}_spout`] = { name: `Input ${i} Spout state (LIVE / Waiting / Off)` }
+			defs[`input${i}_usb`] = { name: `Input ${i} USB camera state (LIVE / Waiting / Off)` }
 		}
 		for (const e of EXTS) {
 			defs[`ext${e}_label`] = { name: `External audio ${e} name` }
@@ -648,6 +676,10 @@ export default class SwitcherInstance extends InstanceBase {
 				{ feedbackId: 'spout_in_live', options: { input: i }, style: { bgcolor: combineRgb(0, 80, 40), color: WHITE } },
 			])
 			strm.push(`spoutin_${i}`)
+			presets[`usbin_${i}`] = btn(`USB camera input ${i}`, `USB CAM\\n${label(i)}\\n$(${this.label}:input${i}_usb)`, 'usb_in', { input: i, state: 'toggle' }, [
+				{ feedbackId: 'usb_in_live', options: { input: i }, style: { bgcolor: combineRgb(0, 80, 40), color: WHITE } },
+			])
+			strm.push(`usbin_${i}`)
 		}
 		sections.push({
 			id: 'streaming',
