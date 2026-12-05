@@ -18,7 +18,10 @@ struct StreamSettings {
   std::string encoder = "x264";  // x264 (CPU) | nvenc (NVIDIA) | qsv (Intel) | amf (AMD)
   int keyintSec = 2;             // keyframe interval; YouTube/Twitch want 2 seconds
   int audioKbps = 128;
+  std::string file;              // record to this file (.mp4, .mov or .mkv) instead of streaming to `url`
 };
+
+inline bool isRecording(const StreamSettings& s) { return !s.file.empty(); }
 
 inline std::string trimStr(const std::string& s) {
   size_t a = 0, b = s.size();
@@ -32,6 +35,9 @@ inline std::string lowerStr(std::string s) {
 }
 inline bool startsWithNoCase(const std::string& s, const std::string& prefix) {
   return s.size() >= prefix.size() && lowerStr(s.substr(0, prefix.size())) == prefix;
+}
+inline bool endsWithNoCase(const std::string& s, const std::string& suffix) {
+  return s.size() >= suffix.size() && lowerStr(s.substr(s.size() - suffix.size())) == suffix;
 }
 inline bool isRtmpUrl(const std::string& u) { return startsWithNoCase(u, "rtmp://") || startsWithNoCase(u, "rtmps://"); }
 inline bool isSrtUrl(const std::string& u) { return startsWithNoCase(u, "srt://"); }
@@ -50,12 +56,19 @@ inline std::string streamTarget(const StreamSettings& s) {
 
 // "" if the settings can be used, otherwise a sentence for the user.
 inline std::string validateStream(const StreamSettings& s, const Format& f) {
-  const std::string u = trimStr(s.url);
-  if (u.empty()) return "Enter the stream address (rtmp://, rtmps:// or srt://).";
-  if (!isRtmpUrl(u) && !isSrtUrl(u)) return "The address must start with rtmp://, rtmps:// or srt://.";
-  if (u.find_first_of(" \t\r\n\"") != std::string::npos) return "The address must not contain spaces or quotes.";
-  if (trimStr(s.key).find_first_of(" \t\r\n\"") != std::string::npos) return "The stream key must not contain spaces or quotes.";
-  if (s.bitrateKbps < 300 || s.bitrateKbps > 50000) return "The bitrate must be between 300 and 50000 kbit/s.";
+  if (isRecording(s)) {
+    if (!endsWithNoCase(s.file, ".mp4") && !endsWithNoCase(s.file, ".mov") && !endsWithNoCase(s.file, ".mkv"))
+      return "The recording must be an .mp4, .mov or .mkv file.";
+    if (s.file.find_first_of("\"\r\n") != std::string::npos) return "The recording folder must not contain quotes.";
+    if (s.bitrateKbps < 1000 || s.bitrateKbps > 150000) return "The recording bitrate must be between 1000 and 150000 kbit/s.";
+  } else {
+    const std::string u = trimStr(s.url);
+    if (u.empty()) return "Enter the stream address (rtmp://, rtmps:// or srt://).";
+    if (!isRtmpUrl(u) && !isSrtUrl(u)) return "The address must start with rtmp://, rtmps:// or srt://.";
+    if (u.find_first_of(" \t\r\n\"") != std::string::npos) return "The address must not contain spaces or quotes.";
+    if (trimStr(s.key).find_first_of(" \t\r\n\"") != std::string::npos) return "The stream key must not contain spaces or quotes.";
+    if (s.bitrateKbps < 300 || s.bitrateKbps > 50000) return "The bitrate must be between 300 and 50000 kbit/s.";
+  }
   if (s.keyintSec < 1 || s.keyintSec > 10) return "The keyframe interval must be between 1 and 10 seconds.";
   if (s.audioKbps < 64 || s.audioKbps > 320) return "The audio bitrate must be between 64 and 320 kbit/s.";
   if (s.encoder != "x264" && s.encoder != "nvenc" && s.encoder != "qsv" && s.encoder != "amf")
@@ -117,7 +130,8 @@ inline std::vector<std::string> buildFfmpegArgs(const StreamSettings& s, const F
   add({"-fps_mode", "cfr", "-r"});
   a.push_back(frameRateText(f));
   if (s.encoder == "x264") {
-    add({"-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-profile:v", "high"});
+    add({"-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high"});
+    if (!isRecording(s)) add({"-tune", "zerolatency"});  // a recording can use x264's look-ahead for better quality
     a.insert(a.end(), {"-b:v", b, "-maxrate", b, "-bufsize", buf, "-g", g, "-keyint_min", g});
     add({"-sc_threshold", "0"});
   } else if (s.encoder == "nvenc") {
@@ -136,6 +150,16 @@ inline std::vector<std::string> buildFfmpegArgs(const StreamSettings& s, const F
   a.insert(a.end(), {"-b:a", std::to_string(s.audioKbps) + "k"});
   add({"-ar", "48000", "-ac", "2"});
   // output
+  if (isRecording(s)) {
+    if (endsWithNoCase(s.file, ".mkv")) {
+      add({"-f", "matroska"});
+    } else {  // fragmented MP4 / MOV: a recording that is cut off (crash, power loss) still plays up to that point
+      add({"-f", endsWithNoCase(s.file, ".mov") ? "mov" : "mp4", "-movflags", "+frag_keyframe+empty_moov+default_base_moof"});
+    }
+    add({"-n"});  // never overwrite an existing file
+    a.push_back(s.file);
+    return a;
+  }
   if (isSrtUrl(trimStr(s.url))) {
     add({"-f", "mpegts"});
   } else {

@@ -40,7 +40,7 @@ find_package(Threads REQUIRED)
 target_link_libraries(switcher PRIVATE Threads::Threads
   "${NDI_SDK_DIR}/Lib/x64/Processing.NDI.Lib.x64.lib"
   d3d11 dxgi d3dcompiler winmm ws2_32 ole32 oleaut32 avrt
-  mfplat mf mfreadwrite mfuuid)
+  mfplat mf mfreadwrite mfuuid shell32 ole32)
 
 # Spout input (optional): point SPOUT_SDK_DIR at the Spout2 folder (the one containing SPOUTSDK/).
 set(SPOUT_SDK_DIR "" CACHE PATH "Spout2 SDK folder (contains SPOUTSDK/). Optional: enables the Spout input.")

@@ -8,7 +8,7 @@ A small NDI video switcher in the spirit of the Vizrt Vizrt Mini S.
 - Each mix is published as an **NDI source** (`MINIS MIX 1`, `MINIS MIX 2`, video + audio) and can also drive a **Blackmagic DeckLink Mini Monitor** with embedded audio (mix 1 on device 0, mix 2 on device 1)
 - **Lower third**: the built-in two-line text strap, your own **PNG graphics** (with transparency), or **any video input** (for example an NDI graphics feed with alpha). Each mix shows or hides it independently with a slide/fade animation
 - **Downstream key (DSK)** per mix from any NDI input that carries alpha. This is how you bring in animated or HTML graphics (see below)
-- **Web interface** with one tab per job: **Switcher** (monitors, buses, transitions, key), **Audio** (the mixing console), **Inputs** (what feeds each input: NDI, RTMP / SRT or Spout, plus scaling, sound-card inputs and NDI discovery), **Outputs** (format, DeckLink card and NDI name of each mix, and streaming) and **Lower third**
+- **Web interface** with one tab per job: **Switcher** (monitors, buses, transitions, key), **Audio** (the mixing console), **Inputs** (what feeds each input: NDI, RTMP / SRT or Spout, plus scaling, sound-card inputs and NDI discovery), **Outputs** (format, DeckLink card and NDI output of each mix, streaming and recording) and **Lower third**
 - **Bitfocus Companion module** (actions, feedbacks, variables, presets)
 
 
@@ -56,13 +56,25 @@ The blur slider (0 to 100) next to the last mode sets how soft that background i
 
 ## Output settings
 
-Each mix has its own output format. Open the **Outputs** tab to change, while the program is running: for **each mix** the resolution (720p, 1080p, 1440p, 4K UHD or a custom even size), the frame rate (23.976 to 60) and the DeckLink card that drives it (or none), and for both the NDI output name. For example, Mix 1 can be 1080p29.97 on a DeckLink card for the main screen while Mix 2 is 720p25 over NDI for a stream. **Copy Mix 1 format to Mix 2** is there for the usual case of wanting them the same.
+Each mix has its own output format. Open the **Outputs** tab to change, while the program is running: for **each mix** the resolution (720p, 1080p, 1440p, 4K UHD or a custom even size), the frame rate (23.976 to 60) the DeckLink card that drives it (or none) and whether it is sent as an NDI source, and for both the NDI output name. For example, Mix 1 can be 1080p29.97 on a DeckLink card for the main screen while Mix 2 is 720p25 over NDI for a stream. **Copy Mix 1 format to Mix 2** is there for the usual case of wanting them the same.
 
 **Apply** restarts only the mixes whose settings changed (about a second each); the other mix keeps running, and inputs stay connected. Receivers pick restarted NDI sources up again by themselves. If the GPU cannot allocate a new size, that mix returns to its previous format and the reason is shown. The settings are saved in `switcher.json` and used at the next start; files saved by earlier versions (one format for both mixes) still load. The lower third is drawn at each mix's own resolution, so it stays sharp on both.
 
 Command-line options (`--width`, `--height`, `--fps`, `--name`, `--decklink`) override the matching saved settings when you launch with them, so leave them off if you want the web UI to be in control. `--width`, `--height` and `--fps` set both mixes to the same format; use the web UI to give them different ones.
 
 DeckLink output supports 1280x720, 1920x1080 and 3840x2160 at standard frame rates, and what a given card can really do depends on the card (a Mini Monitor HD is HD only). For any other size the mix runs NDI-only and the card shows "not running". Each mix is clocked by its own card when it has one, so mixes with different frame rates do not interfere with each other.
+
+**NDI output** can be turned off for a mix that is only needed on its DeckLink card, in a stream or in a recording. That saves network bandwidth and processor time. Turning it on or off takes effect at once without restarting the mix (a stream or recording carries on), and the setting is saved. The mix line on the Switcher tab shows `NDI: off` while it is off.
+
+## Recording
+
+Each mix can be recorded to a file on this PC from the **Recording** panel on the **Outputs** tab, or with the **REC** button on each mix on the Switcher tab (it turns red and shows the running time). The recording is exactly the picture and sound the mix sends out, at the mix's own resolution and frame rate, and a mix can record and stream at the same time.
+
+- **Folder**: where the files go. Leave it empty to use `VideosMini Switcher`. The folder is created if needed.
+- **File type**: `mp4` (plays everywhere), `mov` or `mkv`. All three are written so that the file stays playable up to the last few seconds even if the PC loses power mid-recording; mkv is the safest of them.
+- **Encoder** and **bitrates**: x264 uses the processor; NVENC, Quick Sync and AMF use the graphics card. The default of 12000 kbit/s video and 192 kbit/s audio suits 1080p; use more for 4K.
+
+Files are named after the NDI output name, the mix and the start time (for example `MINIS Mix 1 2026-12-05 18-11-54.mp4`) and are never overwritten. Recording uses ffmpeg, like streaming, so `ffmpeg.exe` must be next to `switcher.exe` (or given with `--ffmpeg`). A recording does not start by itself when the program starts. If a mix restarts because its output format changed while recording, the recording continues in a new file.
 
 ## Audio mixer
 
@@ -150,10 +162,11 @@ All POST bodies are JSON; every call returns the full state. Mixes are `1..2`, i
 | `POST /api/mix/{m}/audio` | `{"volume":0..4}`, `{"mute":true\|false\|"toggle"}`, `{"delayMs":0..500}`; `{}` toggles mute |
 | `POST /api/lt` | `{"line1","line2","accent","bg","text","bgAlpha","position","marginX","marginBottom","graphic":"file.png","mode":"strap"\|"fullscreen","input":0..8}` |
 | `POST /api/input/{slot}` | `{"label","source","fit":"fit"\|"fill"\|"stretch"\|"blur","blur":0..100,"gain":0..4,"pan":-1..1,"mute":true\|false\|"toggle","chan":"auto"\|"1"\|"2"\|"3-4"\|"5-6"\|"7-8","delayMs":0..500,"route":{"1":"afv"\|"on"\|"off","2":"afv"}}` |
-| `POST /api/input/{slot}/usb` | `{"action":"start"|"stop","id","width","height","fps","mirror","audioId"}`\|"stop","id","width","height","fps","audioId"}`: USB camera (`width`/`height`/`fps` 0 = automatic, `audioId` "" = no sound). Cameras and their formats are listed in the state as `usbCameras`, sound devices as `audioDevices` |
+| `POST /api/input/{slot}/usb` | `{"action":"start"\|"stop","id","width","height","fps","mirror","audioId"}`: USB camera (`width`/`height`/`fps` 0 = automatic, `audioId` "" = no sound). Cameras and their formats are listed in the state as `usbCameras`, sound devices as `audioDevices` |
 | `GET /api/meters` | audio peaks: `{"inputs":[[l,r]...],"mixes":[[l,r,limiterDb]...]}` (poll about 10 Hz) |
 | `POST /api/audio` | `{"latencyMs":40..500}` input jitter buffer |
-| `POST /api/output` | `{"ndiPrefix":"MINIS","mixes":[{"width":1920,"height":1080,"fps":29.97,"decklink":0},{"width":1280,"height":720,"fps":25,"decklink":-1}]}`. Any subset; a `null` entry leaves that mix alone; flat `width`/`height`/`fps` apply to both mixes. Only changed mixes restart; 400 with `outputError` in the state if one fails |
+| `POST /api/mix/{m}/record` | `{"action":"start"|"stop"|"toggle","folder","format":"mp4"|"mov"|"mkv","encoder":"x264"|"nvenc"|"qsv"|"amf","bitrateKbps","audioKbps"}`. Without `action` it only saves the settings. Each mix in the state has `record` (`active`, `seconds`, `file`, `error`, ...) |
+| `POST /api/output` | `{"ndiPrefix":"MINIS","mixes":[{"width":1920,"height":1080,"fps":29.97,"decklink":0,"ndi":true},{"width":1280,"height":720,"fps":25,"decklink":-1}]}`. Any subset; a `null` entry leaves that mix alone; flat `width`/`height`/`fps` apply to both mixes. `"ndi":false` turns a mix's NDI output off without restarting it. Only changed mixes restart; 400 with `outputError` in the state if one fails |
 | `GET /api/graphics` | list of PNG files |
 | `POST /api/graphic?name=lt.png` | raw PNG bytes in the body (upload) |
 | `GET /api/thumb/{pgm\|pvw\|in}/{n}?w=320&q=60` | JPEG preview, 16:9 letterboxed; `w` 64-1280 (width), `q` 20-95 (quality) |

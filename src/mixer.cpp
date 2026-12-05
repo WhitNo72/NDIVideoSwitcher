@@ -7,9 +7,16 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
+#include <filesystem>
 #include <fstream>
 
+#include <shlobj.h>
+#include <knownfolders.h>
+
 #include "winperf.h"
+
+namespace fs = std::filesystem;
 
 using json = nlohmann::json;
 
@@ -43,7 +50,7 @@ static json outputJson(const SwitcherConfig& c) {
   json mixes = json::array();
   for (int k = 0; k < kMixes; k++)
     mixes.push_back({{"width", c.fmt[k].w}, {"height", c.fmt[k].h},
-                     {"fps", (double)c.fmt[k].fpsN / c.fmt[k].fpsD}, {"decklink", c.decklink[k]}});
+                     {"fps", (double)c.fmt[k].fpsN / c.fmt[k].fpsD}, {"decklink", c.decklink[k]}, {"ndi", c.ndi[k]}});
   return {{"ndiPrefix", c.ndiPrefix}, {"mixes", mixes}};
 }
 static int jint(const json& j, const char* k, int d) {
@@ -128,6 +135,10 @@ Switcher::Switcher(const SwitcherConfig& cfg)
     extPeakL[e] = 0.f;
     extPeakR[e] = 0.f;
   }
+  for (auto& mx : mixes_) {
+    mx.recCfg.bitrateKbps = 12000;  // a file can afford far more than a stream
+    mx.recCfg.audioKbps = 192;
+  }
   load();
   ffmpeg_ = locateFfmpeg(cfg_.ffmpegPath);
   gpu_ = std::make_unique<Gpu>(cfg_.fmt);
@@ -142,19 +153,32 @@ void Switcher::stopMix(int m) {
   card_[m].reset();  // stop the card callbacks first
   mx.tcv.notify_all();
   if (mx.th.joinable()) mx.th.join();
-  mx.sender.reset();
-  {  // a stream carries the mix's picture size, so it stops with the mix (and resumes if the mix is restarted)
-    std::shared_ptr<StreamOut> st;
+  std::shared_ptr<NdiSender> snd;
+  {
+    std::lock_guard<std::mutex> l(mx.sm);
+    snd = std::move(mx.sender);
+  }
+  snd.reset();
+  {  // a stream or recording carries the mix's picture size, so it stops with the mix (and resumes if it restarts)
+    std::shared_ptr<StreamOut> st, rec;
     {
       std::lock_guard<std::mutex> l(mx.sm);
       st = std::move(mx.stream);
       mx.stream.reset();
+      rec = std::move(mx.rec);
+      mx.rec.reset();
     }
     mx.streamResume = false;
+    mx.recResume = false;
     if (st) {
       const std::string s = st->status().state;
       mx.streamResume = (s == "starting" || s == "live");
       st->stop();
+    }
+    if (rec) {
+      const std::string s = rec->status().state;
+      mx.recResume = (s == "starting" || s == "live");
+      rec->stop();  // finishes the file; the restarted mix records into a new one
     }
   }
   mx.cardDriven = false;
@@ -173,18 +197,24 @@ void Switcher::startMix(int m) {
   Format f;
   std::string prefix;
   int card, cardPreroll;
+  bool ndi;
   {
     std::lock_guard<std::mutex> l(fmtMu_);
     f = cfg_.fmt[m];
     prefix = cfg_.ndiPrefix;
     card = cfg_.decklink[m];
     cardPreroll = cfg_.cardPreroll;
+    ndi = cfg_.ndi[m];
   }
   Mix& mx = mixes_[m];
   mx.peakL = 0.f;
   mx.peakR = 0.f;
   mx.grDb = 0.f;
-  mx.sender = std::make_unique<NdiSender>(prefix + " MIX " + std::to_string(m + 1), f);
+  if (ndi) {
+    auto snd = std::make_shared<NdiSender>(prefix + " MIX " + std::to_string(m + 1), f);
+    std::lock_guard<std::mutex> l(mx.sm);
+    mx.sender = std::move(snd);
+  }
   mx.run = true;
   mx.th = std::thread([this, m] { mixLoop(m); });
   if (card >= 0) {
@@ -200,6 +230,34 @@ void Switcher::startMix(int m) {
     go["action"] = "start";
     if (!setStreamOut(m + 1, go, e)) std::fprintf(stderr, "[stream] mix %d did not restart: %s\n", m + 1, e.c_str());
   }
+  if (mx.recResume) {  // likewise a recording, into a new file
+    mx.recResume = false;
+    std::string e;
+    json go = json::object();
+    go["action"] = "start";
+    if (!setRecord(m + 1, go, e)) std::fprintf(stderr, "[record] mix %d did not restart: %s\n", m + 1, e.c_str());
+  }
+}
+
+void Switcher::setNdiLive(int m, bool on) {
+  Mix& mx = mixes_[m];
+  if (!mx.run) return;  // a stopped mix makes its sender when it starts
+  std::shared_ptr<NdiSender> snd;
+  if (on) {
+    Format f;
+    std::string prefix;
+    {
+      std::lock_guard<std::mutex> l(fmtMu_);
+      f = cfg_.fmt[m];
+      prefix = cfg_.ndiPrefix;
+    }
+    snd = std::make_shared<NdiSender>(prefix + " MIX " + std::to_string(m + 1), f);
+  }
+  {
+    std::lock_guard<std::mutex> l(mx.sm);
+    std::swap(snd, mx.sender);
+  }
+  snd.reset();  // the old sender goes once the mix thread has let go of its frame
 }
 
 void Switcher::stopPipeline() {
@@ -332,6 +390,7 @@ bool Switcher::setOutput(const json& j) {
         const std::string e = applyFmt(n.fmt[k], o);
         if (!e.empty()) return fail(e);
         if (o.contains("decklink")) n.decklink[k] = std::clamp(o["decklink"].get<int>(), -1, 15);
+        if (o.contains("ndi") && o["ndi"].is_boolean()) n.ndi[k] = o["ndi"].get<bool>();
       }
     if (j.contains("ndiPrefix")) {
       std::string p = j["ndiPrefix"].get<std::string>();
@@ -350,18 +409,29 @@ bool Switcher::setOutput(const json& j) {
   bool changed[kMixes];
   bool any = false;
   for (int k = 0; k < kMixes; k++) {
-    changed[k] = n.ndiPrefix != old.ndiPrefix || !sameFmt(n.fmt[k], old.fmt[k]) || n.decklink[k] != old.decklink[k];
+    // a new NDI name renames a sender, which needs a restart; switching NDI on or off does not (see below)
+    changed[k] = (n.ndiPrefix != old.ndiPrefix && n.ndi[k]) || !sameFmt(n.fmt[k], old.fmt[k]) ||
+                 n.decklink[k] != old.decklink[k];
     any = any || changed[k];
   }
-  if (!any) {
-    std::lock_guard<std::mutex> l(fmtMu_);
-    outputError_.clear();
-    return true;
-  }
-
   {
     std::lock_guard<std::mutex> l(fmtMu_);
     cfg_.ndiPrefix = n.ndiPrefix;
+    cfg_.ndi = n.ndi;
+  }
+  bool ndiToggled = false;
+  for (int k = 0; k < kMixes; k++)
+    if (!changed[k] && n.ndi[k] != old.ndi[k]) {  // NDI on / off while the mix keeps running
+      setNdiLive(k, n.ndi[k]);
+      ndiToggled = true;
+    }
+  if (!any) {
+    {
+      std::lock_guard<std::mutex> l(fmtMu_);
+      outputError_.clear();
+    }
+    if (ndiToggled || n.ndiPrefix != old.ndiPrefix) save();
+    return true;
   }
   std::string err;
   for (int k = 0; k < kMixes; k++) {
@@ -438,10 +508,13 @@ void Switcher::mixLoop(int m) {
       if (Clock::now() > next + interval * 4) next = Clock::now();
     }
     if (!mx.run) break;
-    std::shared_ptr<StreamOut> strm;
+    std::shared_ptr<StreamOut> strm, rec;
+    std::shared_ptr<NdiSender> snd;
     {
       std::lock_guard<std::mutex> l(mx.sm);
       strm = mx.stream;
+      rec = mx.rec;
+      snd = mx.sender;
     }
     auto now = Clock::now();
     float dt = std::min(0.1f, std::chrono::duration<float>(now - last).count());
@@ -618,14 +691,16 @@ void Switcher::mixLoop(int m) {
       mx.peakL = std::max(pl, mx.peakL.load() * 0.9f);
       mx.peakR = std::max(pr, mx.peakR.load() * 0.9f);
       mx.grDb = 20.f * std::log10(std::max(minG, 1e-4f));
-      if (mx.sender) mx.sender->sendAudio(L.data(), R.data(), n);
+      if (snd) snd->sendAudio(L.data(), R.data(), n);
       mx.audio->push(L.data(), R.data(), n);
       if (strm) strm->pushAudio(L.data(), R.data(), n);
+      if (rec) rec->pushAudio(L.data(), R.data(), n);
     }
 
     FramePtr done = std::move(out);
-    if (mx.sender) mx.sender->send(done);
+    if (snd) snd->send(done);
     if (strm) strm->pushVideo(done);
+    if (rec) rec->pushVideo(done);
     {
       std::lock_guard<std::mutex> l(mx.om);
       mx.out = std::move(done);
@@ -865,6 +940,124 @@ bool Switcher::setStreamOut(int m, const json& j, std::string& err) {
   mx.streamErr.clear();
   mx.stream = std::move(ns);
   return true;
+}
+
+// Videos\Mini Switcher of the signed-in user (UTF-8), or a "recordings" folder next to the settings.
+static std::string defaultRecordFolder() {
+  PWSTR p = nullptr;
+  std::string out;
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Videos, 0, nullptr, &p)) && p) {
+    const int n = WideCharToMultiByte(CP_UTF8, 0, p, -1, nullptr, 0, nullptr, nullptr);
+    if (n > 1) {
+      out.resize((size_t)n - 1);
+      WideCharToMultiByte(CP_UTF8, 0, p, -1, out.data(), n, nullptr, nullptr);
+      out += "\\Mini Switcher";
+    }
+  }
+  if (p) CoTaskMemFree(p);
+  if (out.empty()) out = fs::absolute("recordings").u8string();
+  return out;
+}
+
+bool Switcher::setRecord(int m, const json& j, std::string& err) {
+  err.clear();
+  if (!validMix(m)) {
+    err = "No such mix.";
+    return false;
+  }
+  Mix& mx = mixes_[m - 1];
+  StreamSettings s;
+  std::string folder, format;
+  std::shared_ptr<StreamOut> cur;
+  {
+    std::lock_guard<std::mutex> l(mx.sm);
+    mx.recCfg.encoder = jstr(j, "encoder", mx.recCfg.encoder);
+    mx.recCfg.bitrateKbps = jint(j, "bitrateKbps", mx.recCfg.bitrateKbps);
+    mx.recCfg.audioKbps = jint(j, "audioKbps", mx.recCfg.audioKbps);
+    if (j.contains("folder") && j["folder"].is_string()) mx.recFolder = trimStr(j["folder"].get<std::string>());
+    const std::string fmt = lowerStr(jstr(j, "format", mx.recFormat));
+    if (fmt == "mp4" || fmt == "mov" || fmt == "mkv") mx.recFormat = fmt;
+    s = mx.recCfg;
+    folder = mx.recFolder;
+    format = mx.recFormat;
+    cur = mx.rec;
+  }
+  save();
+  std::string action = jstr(j, "action", "");
+  const bool recording = cur && (cur->status().state == "starting" || cur->status().state == "live");
+  if (action == "toggle") action = recording ? "stop" : "start";
+  if (action == "stop") {
+    {
+      std::lock_guard<std::mutex> l(mx.sm);
+      mx.rec.reset();
+      mx.recErr.clear();
+    }
+    if (cur) cur->stop();  // closes the file (ffmpeg finishes writing it)
+    return true;
+  }
+  if (action != "start") return true;  // settings only
+  if (recording) return true;          // already recording: starting again must not cut the file
+
+  Format f;
+  std::string prefix;
+  {
+    std::lock_guard<std::mutex> l(fmtMu_);
+    f = cfg_.fmt[m - 1];
+    prefix = cfg_.ndiPrefix;
+  }
+  auto fail = [&](const std::string& why) {
+    std::lock_guard<std::mutex> l(mx.sm);
+    mx.recErr = why;
+    err = why;
+    return false;
+  };
+  if (folder.empty()) folder = defaultRecordFolder();
+  std::error_code ec;
+  const fs::path dir = fs::u8path(folder);
+  fs::create_directories(dir, ec);
+  if (!fs::is_directory(dir, ec)) return fail("The recording folder could not be created: " + folder);
+  char stamp[32];
+  const std::time_t now = std::time(nullptr);
+  std::tm tm{};
+  localtime_s(&tm, &now);
+  std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H-%M-%S", &tm);
+  const std::string name = prefix + " Mix " + std::to_string(m) + " " + stamp + "." + format;
+  s.file = (dir / fs::u8path(name)).make_preferred().u8string();
+  s.height = 0;  // recordings keep the mix's own size
+  if (cur) cur->stop();  // a recording that had failed
+  auto rec = std::make_shared<StreamOut>(ffmpeg_);
+  std::string why;
+  if (!rec->start(s, f, why)) return fail(why);
+  std::lock_guard<std::mutex> l(mx.sm);
+  mx.rec = std::move(rec);
+  mx.recErr.clear();
+  mx.recFile = s.file;
+  mx.recStart = Clock::now();
+  return true;
+}
+
+json Switcher::recordJson(Mix& mx) {
+  StreamSettings s;
+  std::shared_ptr<StreamOut> rec;
+  std::string folder, format, e, file;
+  Clock::time_point t0;
+  {
+    std::lock_guard<std::mutex> l(mx.sm);
+    s = mx.recCfg;
+    rec = mx.rec;
+    folder = mx.recFolder;
+    format = mx.recFormat;
+    e = mx.recErr;
+    file = mx.recFile;
+    t0 = mx.recStart;
+  }
+  const StreamStatus ss = rec ? rec->status() : StreamStatus();
+  const bool on = rec && (ss.state == "starting" || ss.state == "live");
+  static const std::string defFolder = defaultRecordFolder();
+  return json{{"folder", folder}, {"defaultFolder", defFolder}, {"format", format}, {"encoder", s.encoder},
+              {"bitrateKbps", s.bitrateKbps}, {"audioKbps", s.audioKbps}, {"active", on}, {"state", ss.state},
+              {"error", ss.error.empty() ? e : ss.error}, {"kbps", ss.kbps}, {"file", file},
+              {"seconds", on ? (int)std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - t0).count() : 0}};
 }
 
 bool Switcher::setRtmpIn(int slot, const json& j, std::string& err) {
@@ -1218,7 +1411,8 @@ json Switcher::state() {
          {"ftb", mx.ftbOn}, {"lt", mx.ltOn},
          {"dsk", {{"input", mx.dskInput}, {"on", mx.dskOn}}},
          {"volume", mx.volume}, {"mute", mx.mute}, {"delayMs", mx.delayMs},
-         {"cardUnderruns", mx.audio->underruns.load()}, {"stream", streamJson(mx)}});
+         {"cardUnderruns", mx.audio->underruns.load()}, {"stream", streamJson(mx)},
+         {"record", recordJson(mx)}, {"ndi", c.ndi[m]}});
   }
   j["lt"] = lt_.get();
   return j;
@@ -1333,7 +1527,10 @@ void Switcher::save() {
     std::lock_guard<std::mutex> ml(m.m);
     std::lock_guard<std::mutex> sl(m.sm);
     j["mixes"].push_back({{"type", m.type == 0 ? "mix" : "wipe"}, {"durationMs", m.durMs}, {"volume", m.volume},
-                          {"delayMs", m.delayMs}, {"stream", streamSettingsJson(m.streamCfg, true)}});
+                          {"delayMs", m.delayMs}, {"stream", streamSettingsJson(m.streamCfg, true)},
+                          {"record", {{"folder", m.recFolder}, {"format", m.recFormat},
+                                      {"encoder", m.recCfg.encoder}, {"bitrateKbps", m.recCfg.bitrateKbps},
+                                      {"audioKbps", m.recCfg.audioKbps}}}});
   }
   j["lt"] = lt_.get();
   j["audioLatencyMs"] = audioLatencyMs_.load();
@@ -1417,6 +1614,16 @@ void Switcher::load() {
         mixes_[i].delayMs = j["mixes"][i].value("delayMs", 0);
         if (j["mixes"][i].contains("stream") && j["mixes"][i]["stream"].is_object())  // never started by itself
           mixes_[i].streamCfg = streamSettingsFrom(j["mixes"][i]["stream"], mixes_[i].streamCfg);
+        if (j["mixes"][i].contains("record") && j["mixes"][i]["record"].is_object()) {
+          const json& r = j["mixes"][i]["record"];
+          Mix& mx = mixes_[i];
+          mx.recFolder = r.value("folder", std::string());
+          const std::string fm = r.value("format", std::string("mp4"));
+          if (fm == "mp4" || fm == "mov" || fm == "mkv") mx.recFormat = fm;
+          mx.recCfg.encoder = r.value("encoder", mx.recCfg.encoder);
+          mx.recCfg.bitrateKbps = std::clamp(r.value("bitrateKbps", mx.recCfg.bitrateKbps), 1000, 150000);
+          mx.recCfg.audioKbps = std::clamp(r.value("audioKbps", mx.recCfg.audioKbps), 64, 320);
+        }
       }
     if (j.contains("output") && j["output"].is_object()) {  // command-line values win over saved ones
       const json& o = j["output"];
@@ -1445,6 +1652,10 @@ void Switcher::load() {
             if (o["mixes"][k].is_object() && o["mixes"][k].contains("decklink"))
               cfg_.decklink[k] = std::clamp(o["mixes"][k]["decklink"].get<int>(), -1, 15);
       }
+      if (perMix)
+        for (int k = 0; k < kMixes && k < (int)o["mixes"].size(); k++)
+          if (o["mixes"][k].is_object() && o["mixes"][k].contains("ndi") && o["mixes"][k]["ndi"].is_boolean())
+            cfg_.ndi[k] = o["mixes"][k]["ndi"].get<bool>();
     }
     if (j.contains("discovery") && j["discovery"].is_object()) {
       extraIps_ = j["discovery"].value("extraIps", "");

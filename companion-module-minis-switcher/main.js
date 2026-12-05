@@ -29,7 +29,7 @@ const WHITE = combineRgb(255, 255, 255)
 const BLACK = combineRgb(0, 0, 0)
 const GREY = combineRgb(37, 44, 54)
 
-const FEEDBACK_IDS = ['program', 'preview', 'transition_active', 'ftb', 'lt', 'dsk', 'mute', 'in_mute', 'route_is', 'input_connected', 'stream_live', 'rtmp_in_live', 'spout_in_live', 'usb_in_live', 'ext_mute', 'ext_route_is']
+const FEEDBACK_IDS = ['program', 'preview', 'transition_active', 'ftb', 'lt', 'dsk', 'mute', 'in_mute', 'route_is', 'input_connected', 'stream_live', 'rtmp_in_live', 'spout_in_live', 'usb_in_live', 'ext_mute', 'ext_route_is', 'recording', 'ndi_out']
 
 // Option fields. Dropdowns that pick a keyword (toggle/on/off, route mode, ...) opt out of expression mode.
 const mixOpt = () => ({ type: 'dropdown', id: 'mix', label: 'Mix', default: 1, choices: mixChoices })
@@ -53,6 +53,11 @@ const routeOpt = () => ({
 })
 
 const num = (v) => Number(v)
+const hms = (t) => {
+	t = Math.max(0, Math.floor(t || 0))
+	const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = String(t % 60).padStart(2, "0")
+	return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`
+}
 const onBody = (v) => (v === 'toggle' ? {} : { on: v === 'on' })
 const toggleOrBool = (v) => (v === 'toggle' ? 'toggle' : v === 'on')
 
@@ -145,6 +150,10 @@ export default class SwitcherInstance extends InstanceBase {
 			const st = m.stream
 			v[`mix${m.id}_stream`] = st ? (st.state === 'live' ? 'LIVE' : st.state === 'starting' ? 'Connecting' : st.state === 'error' ? 'Error' : 'Off') : 'Off'
 			v[`mix${m.id}_stream_kbps`] = st && st.state === 'live' ? Math.round(st.kbps) : 0
+			const rc = m.record
+			v[`mix${m.id}_record`] = rc && rc.active ? (rc.state === 'live' ? 'REC' : 'Starting') : rc && rc.error ? 'Error' : 'Off'
+			v[`mix${m.id}_record_time`] = rc && rc.active ? hms(rc.seconds) : ''
+			v[`mix${m.id}_ndi`] = m.ndi === false ? 'Off' : 'On'
 		}
 		for (const i of s.inputs) {
 			v[`input${i.slot}_label`] = i.label
@@ -216,6 +225,24 @@ export default class SwitcherInstance extends InstanceBase {
 					this.call(`mix/${num(a.options.mix)}/stream`, {
 						action: a.options.state === 'toggle' ? 'toggle' : a.options.state === 'on' ? 'start' : 'stop',
 					}),
+			},
+			record: {
+				name: 'Record a mix to a file',
+				options: [mixOpt(), stateOpt()],
+				callback: async (a) =>
+					this.call(`mix/${num(a.options.mix)}/record`, {
+						action: a.options.state === 'toggle' ? 'toggle' : a.options.state === 'on' ? 'start' : 'stop',
+					}),
+			},
+			ndi_out: {
+				name: 'NDI output of a mix on / off',
+				options: [mixOpt(), stateOpt()],
+				callback: async (a) => {
+					const m = num(a.options.mix)
+					const cur = this.mix(m)?.ndi !== false
+					const on = a.options.state === 'toggle' ? !cur : a.options.state === 'on'
+					await this.call('output', { mixes: MIXES.map((k) => (k === m ? { ndi: on } : {})) })
+				},
 			},
 			stream_in: {
 				name: 'RTMP / SRT input start / stop',
@@ -454,6 +481,20 @@ export default class SwitcherInstance extends InstanceBase {
 				options: [mixOpt()],
 				callback: (f) => ['starting', 'live'].includes(this.mix(f.options.mix)?.stream?.state),
 			},
+			recording: {
+				type: 'boolean',
+				name: 'Mix is recording',
+				defaultStyle: { bgcolor: RED, color: WHITE },
+				options: [mixOpt()],
+				callback: (f) => !!this.mix(f.options.mix)?.record?.active,
+			},
+			ndi_out: {
+				type: 'boolean',
+				name: 'Mix NDI output is on',
+				defaultStyle: { bgcolor: GREEN, color: WHITE },
+				options: [mixOpt()],
+				callback: (f) => this.mix(f.options.mix)?.ndi !== false,
+			},
 			rtmp_in_live: {
 				type: 'boolean',
 				name: 'RTMP input is receiving',
@@ -557,6 +598,9 @@ export default class SwitcherInstance extends InstanceBase {
 			defs[`mix${m}_duration`] = { name: `Mix ${m} transition duration (ms)` }
 			defs[`mix${m}_stream`] = { name: `Mix ${m} stream state (LIVE / Connecting / Error / Off)` }
 			defs[`mix${m}_stream_kbps`] = { name: `Mix ${m} stream bitrate (kbit/s)` }
+			defs[`mix${m}_record`] = { name: `Mix ${m} recording state (REC / Starting / Error / Off)` }
+			defs[`mix${m}_record_time`] = { name: `Mix ${m} recording time (m:ss, empty when not recording)` }
+			defs[`mix${m}_ndi`] = { name: `Mix ${m} NDI output (On / Off)` }
 		}
 		for (const i of INPUTS) {
 			defs[`input${i}_label`] = { name: `Input ${i} label` }
@@ -666,6 +710,14 @@ export default class SwitcherInstance extends InstanceBase {
 				{ feedbackId: 'stream_live', options: { mix: m }, style: { bgcolor: RED, color: WHITE } },
 			])
 			strm.push(`stream_${m}`)
+			presets[`rec_${m}`] = btn(`Record mix ${m}`, `REC\\nMIX ${m}\\n$(${this.label}:mix${m}_record_time)`, 'record', { mix: m, state: 'toggle' }, [
+				{ feedbackId: 'recording', options: { mix: m }, style: { bgcolor: RED, color: WHITE } },
+			])
+			strm.push(`rec_${m}`)
+			presets[`ndi_${m}`] = btn(`NDI output mix ${m}`, `NDI OUT\\nMIX ${m}\\n$(${this.label}:mix${m}_ndi)`, 'ndi_out', { mix: m, state: 'toggle' }, [
+				{ feedbackId: 'ndi_out', options: { mix: m }, style: { bgcolor: GREEN, color: WHITE } },
+			])
+			strm.push(`ndi_${m}`)
 		}
 		for (const i of INPUTS) {
 			presets[`rtmpin_${i}`] = btn(`RTMP input ${i}`, `RTMP IN\\n${label(i)}\\n$(${this.label}:input${i}_rtmp)`, 'stream_in', { input: i, state: 'toggle' }, [
@@ -684,7 +736,7 @@ export default class SwitcherInstance extends InstanceBase {
 		sections.push({
 			id: 'streaming',
 			name: 'Streaming',
-			definitions: [{ id: 'streaming-ctl', type: 'simple', name: 'RTMP / SRT out and in', presets: strm }],
+			definitions: [{ id: 'streaming-ctl', type: 'simple', name: 'Recording, NDI out, RTMP / SRT out and in', presets: strm }],
 		})
 
 		this.setPresetDefinitions(sections, presets)

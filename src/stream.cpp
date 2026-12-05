@@ -515,7 +515,7 @@ void StreamOut::stop() {
   closeSock(d.vl);
   closeSock(d.al);
   d.vc = d.ac = d.vl = d.al = kBad;
-  if (!d.proc.waitExit(2500)) d.proc.kill();
+  if (!d.proc.waitExit(isRecording(d.cfg) ? 15000 : 2500)) d.proc.kill();  // a recording gets time to finish its file
   if (d.tErr.joinable()) d.tErr.join();
   d.proc.closeAll();
   d.running = false;

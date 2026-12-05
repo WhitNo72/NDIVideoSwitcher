@@ -122,19 +122,21 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
   <section id="output" class="hide">
     <div class="panel" style="margin-bottom:16px">
       <h2>Video outputs</h2>
-      <div class="sub">Each mix has its own resolution, frame rate and DeckLink card, so for example Mix 1 can be 1080p29.97 for the main screen and Mix 2 720p25 for a stream. Both mixes are also sent as NDI sources named after the NDI output name. Applying a change restarts only the mixes you changed (about a second) and the other one keeps running. A DeckLink card only supports 1280x720, 1920x1080 and 3840x2160 at standard frame rates, and a Mini Monitor HD is limited to HD; any other size runs NDI-only and the card shows "not running". Command-line options such as --fps override these saved settings at start-up.</div>
+      <div class="sub">Each mix has its own resolution, frame rate and DeckLink card, so for example Mix 1 can be 1080p29.97 for the main screen and Mix 2 720p25 for a stream. Each mix can also be sent as an NDI source named after the NDI output name; untick <b>NDI output</b> for a mix that is only needed on its DeckLink card, a stream or a recording, which saves network bandwidth and processor time. Turning NDI on or off does not interrupt the mix. Applying a change restarts only the mixes you changed (about a second) and the other one keeps running. A DeckLink card only supports 1280x720, 1920x1080 and 3840x2160 at standard frame rates, and a Mini Monitor HD is limited to HD; any other size runs NDI-only and the card shows "not running". Command-line options such as --fps override these saved settings at start-up.</div>
       <div class="cols">
         <div><h3>Mix 1</h3><div class="grid2">
           <label>Resolution</label><select id="ores1"><option value="1280x720">1280 x 720 (720p)</option><option value="1920x1080">1920 x 1080 (1080p)</option><option value="2560x1440">2560 x 1440 (1440p)</option><option value="3840x2160">3840 x 2160 (4K UHD)</option><option value="custom">Custom size</option></select>
           <label>Width x height</label><span><input type="number" id="ow1" min="320" max="7680" step="2" style="width:90px"> x <input type="number" id="oh1" min="180" max="4320" step="2" style="width:90px"></span>
           <label>Frame rate</label><select id="ofps1"></select>
           <label>DeckLink card</label><select id="ocard1"></select>
+          <label>NDI output</label><label class="sub" style="margin:0"><input type="checkbox" id="ondi1"> send this mix on the network</label>
         </div></div>
         <div><h3>Mix 2</h3><div class="grid2">
           <label>Resolution</label><select id="ores2"><option value="1280x720">1280 x 720 (720p)</option><option value="1920x1080">1920 x 1080 (1080p)</option><option value="2560x1440">2560 x 1440 (1440p)</option><option value="3840x2160">3840 x 2160 (4K UHD)</option><option value="custom">Custom size</option></select>
           <label>Width x height</label><span><input type="number" id="ow2" min="320" max="7680" step="2" style="width:90px"> x <input type="number" id="oh2" min="180" max="4320" step="2" style="width:90px"></span>
           <label>Frame rate</label><select id="ofps2"></select>
           <label>DeckLink card</label><select id="ocard2"></select>
+          <label>NDI output</label><label class="sub" style="margin:0"><input type="checkbox" id="ondi2"> send this mix on the network</label>
         </div></div>
       </div>
       <div class="grid2" style="margin-top:14px"><label>NDI output name</label><input type="text" id="oname" maxlength="40"></div>
@@ -145,6 +147,11 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
       <div class="sub">Sends a mix to YouTube, Twitch, Facebook or any RTMP / SRT server. The picture and sound are exactly what the mix sends out. ffmpeg does the encoding; <b>nvenc</b>, <b>qsv</b> and <b>amf</b> use the graphics card and leave the processor free. Changing a mix's resolution restarts its stream. The stream key is stored in the settings file on this PC and never shown again. A stream does not start by itself when the program starts.</div>
       <div id="ffwarn" class="sub" style="color:#ff9f43"></div>
       <div class="cols" id="sout"></div>
+    </div>
+    <div class="panel" style="margin-top:16px">
+      <h2>Recording</h2>
+      <div class="sub">Records a mix to a file on this PC, with the same picture and sound the mix sends out, at the mix's full resolution. A mix can record and stream at the same time. Files are named after the NDI output name, the mix and the start time, and are never overwritten. <b>mp4</b> plays everywhere; <b>mkv</b> is the safest if the PC could lose power mid-recording. Leave the folder empty to use the Videos folder. Recording also uses ffmpeg, and a recording does not start by itself when the program starts.</div>
+      <div class="cols" id="rout"></div>
     </div>
   </section>
   <section id="graphics" class="hide">
@@ -191,6 +198,7 @@ for(const m of [1,2]){
     <select id="m${m}type"><option value="mix">Mix</option><option value="wipe">Wipe</option></select>
     <input type="number" id="m${m}dur" min="100" max="10000" step="100" style="width:80px"> ms
     <button class="btn" id="m${m}ftb">FTB</button><button class="btn" id="m${m}lt">LT: HIDDEN</button>
+    <button class="btn" id="m${m}rec" title="Start or stop recording this mix (settings on the Outputs tab)">REC</button>
   </div>
   <div class="row"><span class="lbl">Audio</span><input type="range" id="m${m}vol" min="0" max="1.5" step="0.05" style="width:150px">
     <button class="btn" id="m${m}mute">MUTE</button>
@@ -208,6 +216,7 @@ for(const m of [1,2]){
   $(`#m${m}auto`).onclick=()=>api(`mix/${m}/auto`,{}).then(render);
   $(`#m${m}ftb`).onclick=()=>api(`mix/${m}/ftb`,{}).then(render);
   $(`#m${m}lt`).onclick=()=>api(`mix/${m}/lt`,{}).then(render);
+  $(`#m${m}rec`).onclick=()=>api(`mix/${m}/record`,{action:'toggle'}).then(r=>{if(r&&r.error)alert('Recording did not start: '+r.error);render(r);});
   $(`#m${m}mute`).onclick=()=>api(`mix/${m}/audio`,{}).then(render);
   $(`#m${m}dsk`).onclick=()=>api(`mix/${m}/dsk`,{}).then(render);
   $(`#m${m}dskin`).onchange=e=>api(`mix/${m}/dsk`,{input:+e.target.value}).then(render);
@@ -230,7 +239,7 @@ function render(s){
   $('#gpuwarn').classList.toggle('hide',s.gpu!==false);
   for(const mx of s.mixes){
     const m=mx.id;
-    $(`#m${m}sub`).textContent=`${mx.format.w}x${mx.format.h} @ ${(mx.format.fpsN/mx.format.fpsD).toFixed(2)}  |  NDI: ${mx.ndiName}  |  DeckLink: ${mx.decklink>=0?'device '+mx.decklink+(mx.cardClock?' (card clock)':' (not running)'):'off'}`;
+    $(`#m${m}sub`).textContent=`${mx.format.w}x${mx.format.h} @ ${(mx.format.fpsN/mx.format.fpsD).toFixed(2)}  |  NDI: ${mx.ndi===false?'off':mx.ndiName}  |  DeckLink: ${mx.decklink>=0?'device '+mx.decklink+(mx.cardClock?' (card clock)':' (not running)'):'off'}`;
     for(const [bus,key] of [['bp','program'],['bv','preview']])
       document.querySelectorAll(`#m${m}${bus} button`).forEach(b=>{
         const i=+b.dataset.i, inp=i?s.inputs[i-1]:null;
@@ -242,6 +251,7 @@ function render(s){
     $(`#m${m}lt`).classList.toggle('ltlit',mx.lt);
     $(`#m${m}lt`).textContent=mx.lt?'LT: SHOWN':'LT: HIDDEN';
     $(`#m${m}mute`).classList.toggle('lit',mx.mute);
+    if(mx.record){const on=mx.record.active;$(`#m${m}rec`).classList.toggle('lit',on);setText($(`#m${m}rec`),on?'REC '+hms(mx.record.seconds):'REC');}
     $(`#m${m}dsk`).classList.toggle('ltlit',mx.dsk.on);
     $(`#m${m}auto`).textContent=mx.transition.active?'…':'AUTO';
     $(`#m${m}bar`).style.width=(mx.transition.active?mx.transition.progress*100:0)+'%';
@@ -611,7 +621,7 @@ function buildOutput(){
     try{
       const r=await fetch('/api/output',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
         ndiPrefix:$('#oname').value.trim(),
-        mixes:[1,2].map(m=>({width:+$(`#ow${m}`).value,height:+$(`#oh${m}`).value,fps:+$(`#ofps${m}`).value,decklink:+$(`#ocard${m}`).value}))})});
+        mixes:[1,2].map(m=>({width:+$(`#ow${m}`).value,height:+$(`#oh${m}`).value,fps:+$(`#ofps${m}`).value,decklink:+$(`#ocard${m}`).value,ndi:$(`#ondi${m}`).checked}))})});
       const st=await r.json(); outKey=''; render(st);
       $('#oerr').style.color=r.ok?'':'#e5484d';
       $('#oerr').textContent=st.outputError||(r.ok?'Applied.':'Failed.');
@@ -628,7 +638,7 @@ function renderOutput(s){
     $(`#ores${m}`).value=preset?v:'custom';
     $(`#ow${m}`).value=o.width;$(`#oh${m}`).value=o.height;$(`#ow${m}`).disabled=$(`#oh${m}`).disabled=preset;
     const best=[...$(`#ofps${m}`).options].reduce((a,b)=>Math.abs(+b.value-o.fps)<Math.abs(+a.value-o.fps)?b:a);
-    $(`#ofps${m}`).value=best.value;$(`#ocard${m}`).value=o.decklink;});
+    $(`#ofps${m}`).value=best.value;$(`#ocard${m}`).value=o.decklink;$(`#ondi${m}`).checked=o.ndi!==false;});
 }
 buildOutput();
 
@@ -663,6 +673,21 @@ function buildStream(){
     <label>Audio bitrate (kbit/s)</label>${NUM('so'+m+'ab',64,320,70)}
   </div><div class="row"><button class="btn auto" id="so${m}go">Start streaming</button><button class="btn" id="so${m}save">Save settings</button><span id="so${m}st" class="sub" style="margin:0"></span></div></div>`;
   $('#sout').innerHTML=h;
+  let r='';
+  for(const m of [1,2]) r+=`<div><h3>Mix ${m}</h3><div class="grid2">
+    <label>Folder</label><input type="text" id="ro${m}dir" maxlength="400">
+    <label>File type</label><select id="ro${m}fmt"><option value="mp4">mp4</option><option value="mov">mov</option><option value="mkv">mkv</option></select>
+    <label>Encoder</label><select id="ro${m}enc"><option value="x264">x264 (processor)</option><option value="nvenc">NVIDIA NVENC</option><option value="qsv">Intel Quick Sync</option><option value="amf">AMD AMF</option></select>
+    <label>Video bitrate (kbit/s)</label>${NUM('ro'+m+'br',1000,150000,90)}
+    <label>Audio bitrate (kbit/s)</label>${NUM('ro'+m+'ab',64,320,70)}
+  </div><div class="row"><button class="btn auto" id="ro${m}go">Start recording</button><button class="btn" id="ro${m}save">Save settings</button><span id="ro${m}st" class="sub" style="margin:0"></span></div></div>`;
+  $('#rout').innerHTML=r;
+  for(const m of [1,2]){
+    const body=()=>({folder:$(`#ro${m}dir`).value.trim(),format:$(`#ro${m}fmt`).value,encoder:$(`#ro${m}enc`).value,bitrateKbps:+$(`#ro${m}br`).value,audioKbps:+$(`#ro${m}ab`).value});
+    $(`#ro${m}save`).onclick=()=>api(`mix/${m}/record`,body()).then(x=>{strKey.rec[m]='';strMsg.rec[m]='';render(x);});
+    $(`#ro${m}go`).onclick=async()=>{const b=body();const on=S.mixes[m-1].record.active;b.action=on?'stop':'start';
+      const x=await api(`mix/${m}/record`,b);strKey.rec[m]='';strMsg.rec[m]=(x.error&&!on)?x.error:'';render(x);};
+  }
   for(const m of [1,2]){
     const body=()=>{const b={url:$(`#so${m}url`).value.trim(),encoder:$(`#so${m}enc`).value,bitrateKbps:+$(`#so${m}br`).value,height:+$(`#so${m}h`).value,keyintSec:+$(`#so${m}ki`).value,audioKbps:+$(`#so${m}ab`).value};
       const k=$(`#so${m}key`).value; if(k) b.key=k; return b;};
@@ -671,9 +696,11 @@ function buildStream(){
       const r=await api(`mix/${m}/stream`,b);$(`#so${m}key`).value='';strKey.out[m]='';strMsg.out[m]=(r.error&&!live)?r.error:'';render(r);};
   }
 }
-const strKey={out:{},inp:{},sp:{}},strMsg={out:{},inp:{},sp:{},usb:{}};
+const strKey={out:{},inp:{},sp:{},rec:{}},strMsg={out:{},inp:{},sp:{},usb:{},rec:{}};
+function hms(t){t=Math.max(0,t|0);const h=Math.floor(t/3600),m=Math.floor(t/60)%60,x=t%60;return (h?h+':':'')+String(m).padStart(h?2:1,'0')+':'+String(x).padStart(2,'0');}
+function baseName(f){return f.split(/[\\/]/).pop();}
 function renderStream(s){
-  const warn=s.ffmpeg&&!s.ffmpeg.found?'ffmpeg was not found. Streaming needs ffmpeg.exe: put it in the same folder as the program (download a "release essentials" build from gyan.dev), then restart the program.':'';
+  const warn=s.ffmpeg&&!s.ffmpeg.found?'ffmpeg was not found. Streaming and recording need ffmpeg.exe: put it in the same folder as the program (download a "release essentials" build from gyan.dev), then restart the program.':'';
   setText($('#ffwarn'),warn);
   setText($('#ffwarn2'),warn?'ffmpeg was not found, so RTMP / SRT stream inputs cannot start. Put ffmpeg.exe in the same folder as the program and restart it.':'');
   const ae=document.activeElement,editing=!!(ae&&($('#output').contains(ae)||$('#inputs').contains(ae))&&ae.matches('input,select'));
@@ -687,6 +714,18 @@ function renderStream(s){
     setText($(`#so${m}go`),live?'Stop streaming':'Start streaming');$(`#so${m}go`).classList.toggle('auto',!live);$(`#so${m}go`).classList.toggle('cut',live);
     let t=STATE_TXT[st.state]||st.state; if(st.state==='live'&&st.kbps>0)t+=' - '+Math.round(st.kbps)+' kbit/s'; const em=st.error||strMsg.out[m]; if(em&&!live)t+=' - '+em; else if(st.error)t+=' - '+st.error;
     setText($(`#so${m}st`),t);
+  }
+  for(const mx of s.mixes){
+    const m=mx.id,rc=mx.record; if(!rc)continue;
+    const k=JSON.stringify([rc.folder,rc.defaultFolder,rc.format,rc.encoder,rc.bitrateKbps,rc.audioKbps]);
+    if(k!==strKey.rec[m]&&!editing){strKey.rec[m]=k;
+      $(`#ro${m}dir`).value=rc.folder;$(`#ro${m}dir`).placeholder=rc.defaultFolder;$(`#ro${m}fmt`).value=rc.format;
+      $(`#ro${m}enc`).value=rc.encoder;$(`#ro${m}br`).value=rc.bitrateKbps;$(`#ro${m}ab`).value=rc.audioKbps;}
+    const on=rc.active;
+    setText($(`#ro${m}go`),on?'Stop recording':'Start recording');$(`#ro${m}go`).classList.toggle('auto',!on);$(`#ro${m}go`).classList.toggle('cut',on);
+    let t=on?(rc.state==='live'?'RECORDING '+hms(rc.seconds):'Starting...')+' - '+baseName(rc.file):(rc.file?'Last file: '+baseName(rc.file):'Not recording');
+    const em=rc.error||strMsg.rec[m]; if(em)t+=' - '+em;
+    setText($(`#ro${m}st`),t);
   }
   for(const inp of s.inputs){
     const i=inp.slot,r=inp.rtmp; if(!r)continue;

@@ -30,6 +30,7 @@ struct SwitcherConfig {
   std::string fontBoldPath = "C:/Windows/Fonts/segoeuib.ttf";
   std::string graphicsDir = "graphics";
   std::array<int, kMixes> decklink{0, 1};  // DeckLink device index per mix, -1 = off
+  std::array<bool, kMixes> ndi{true, true};  // publish the mix as an NDI source
   std::string ffmpegPath;  // empty = ffmpeg.exe next to the program, else on the PATH
   int cardPreroll = 3;  // frames queued on the card; each one adds a frame of output delay (2 = lowest, 4 = safest)
   bool fmtFromCli = false, ndiFromCli = false, cardFromCli = false;  // command-line values override saved settings
@@ -77,6 +78,10 @@ class Switcher {
   // "encoder":"x264|nvenc|qsv|amf", "keyintSec", "audioKbps"}: any subset; settings are remembered.
   // On failure returns false and puts a sentence for the user in `err`.
   bool setStreamOut(int mix, const nlohmann::json& j, std::string& err);
+  // Record a mix to a file. {"action":"start"|"stop"|"toggle", "folder", "format":"mp4|mov|mkv", "encoder",
+  // "bitrateKbps", "audioKbps"}: any subset; settings are remembered. Each recording is a new file named after the
+  // mix and the time it started.
+  bool setRecord(int mix, const nlohmann::json& j, std::string& err);
   // RTMP / SRT into an input slot. {"action":"start"|"stop", "mode":"listen"|"pull", "port", "path", "url",
   // "width", "height", "fps", "audio"}.
   bool setRtmpIn(int slot, const nlohmann::json& j, std::string& err);
@@ -155,7 +160,7 @@ class Switcher {
     int delayMs = 0;  // output audio delay
     std::mutex om;
     FramePtr out;
-    std::unique_ptr<NdiSender> sender;
+    std::shared_ptr<NdiSender> sender;  // guarded by sm: NDI output can be switched on and off while the mix runs
     std::shared_ptr<AudioFifo> audio = std::make_shared<AudioFifo>();
     std::atomic<float> peakL{0.f}, peakR{0.f}, grDb{0.f};  // master meters
     std::atomic<bool> cardDriven{false};
@@ -169,9 +174,19 @@ class Switcher {
     std::shared_ptr<StreamOut> stream;
     std::string streamErr;
     bool streamResume = false;  // was live when the mix was restarted for a format change
+    // recording (guarded by sm)
+    StreamSettings recCfg;          // encoder, bitrates; .file is set for each recording
+    std::string recFolder;          // "" = Videos\Mini Switcher
+    std::string recFormat = "mp4";  // mp4 | mov | mkv
+    std::shared_ptr<StreamOut> rec;
+    std::string recErr, recFile;
+    Clock::time_point recStart;
+    bool recResume = false;  // was recording when the mix was restarted: a new file is started
   };
 
   nlohmann::json streamJson(Mix& mx);
+  nlohmann::json recordJson(Mix& mx);
+  void setNdiLive(int m, bool on);  // creates or removes a running mix's NDI sender
   nlohmann::json rtmpJson(Slot& s);
   nlohmann::json spoutJson(Slot& s);
   nlohmann::json usbJson(Slot& s);

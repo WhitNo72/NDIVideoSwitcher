@@ -193,6 +193,15 @@ int main(int argc, char** argv) {
         res.status = ok ? 200 : 400;
         res.set_content(s.dump(), "application/json");
       });
+      // POST /api/mix/{1|2}/record  {"action":"start|stop|toggle","folder","format":"mp4|mov|mkv","encoder","bitrateKbps","audioKbps"}
+      svr.Post(R"(/api/mix/(\d+)/record)", [&](const httplib::Request& req, httplib::Response& res) {
+        std::string err;
+        const bool ok = sw.setRecord(std::stoi(req.matches[1]), body(req), err);
+        json s = sw.state();
+        if (!err.empty()) s["error"] = err;
+        res.status = ok ? 200 : 400;
+        res.set_content(s.dump(), "application/json");
+      });
       // POST /api/input/{1..8}/rtmp  {"action":"start|stop","mode":"listen|pull","port","path","url","width","height","fps","audio"}
       svr.Post(R"(/api/input/(\d+)/rtmp)", [&](const httplib::Request& req, httplib::Response& res) {
         std::string err;
