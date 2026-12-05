@@ -4,15 +4,19 @@
 #include <chrono>
 #include <cstring>
 
+#include "winperf.h"
+
 static long long nowMs() {
   using namespace std::chrono;
   return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
 // ---------------------------------------------------------------- finder
-NdiFinder::NdiFinder() {
+NdiFinder::NdiFinder(const std::string& extraIps, const std::string& groups) : extraIps_(extraIps), groups_(groups) {
   NDIlib_find_create_t cfg;
   cfg.show_local_sources = true;
+  if (!groups_.empty()) cfg.p_groups = groups_.c_str();
+  if (!extraIps_.empty()) cfg.p_extra_ips = extraIps_.c_str();
   f_ = NDIlib_find_create_v2(&cfg);
   t_ = std::thread([this] {
     while (run_) {
@@ -111,6 +115,7 @@ bool NdiReceiver::connected() {
 }
 
 void NdiReceiver::loop() {
+  winperf::RtScope rt("Playback");
   NDIlib_recv_instance_t rx = nullptr;
   std::string cur;
   while (run_) {
@@ -149,15 +154,15 @@ void NdiReceiver::loop() {
     NDIlib_audio_frame_v2_t a;
     switch (NDIlib_recv_capture_v2(rx, &v, &a, nullptr, 100)) {
       case NDIlib_frame_type_video: {
-        auto f = std::make_shared<Frame>();
-        f->w = v.xres;
-        f->h = v.yres;
+        auto f = pool_.acquire(v.xres, v.yres);  // recycled buffer: no allocation, no zero fill
         f->alpha = (v.FourCC == NDIlib_FourCC_video_type_BGRA);
-        f->id = nextFrameId();
-        f->px.resize((size_t)v.xres * v.yres * 4);
-        for (int y = 0; y < v.yres; y++)
-          std::memcpy(f->px.data() + (size_t)y * v.xres * 4,
-                      v.p_data + (size_t)y * v.line_stride_in_bytes, (size_t)v.xres * 4);
+        const size_t row = (size_t)v.xres * 4;
+        if ((size_t)v.line_stride_in_bytes == row) {
+          std::memcpy(f->px.data(), v.p_data, row * (size_t)v.yres);  // tightly packed: one copy
+        } else {
+          for (int y = 0; y < v.yres; y++)
+            std::memcpy(f->px.data() + (size_t)y * row, v.p_data + (size_t)y * v.line_stride_in_bytes, row);
+        }
         NDIlib_recv_free_video_v2(rx, &v);
         {
           std::lock_guard<std::mutex> l(m_);
@@ -187,11 +192,15 @@ NdiSender::NdiSender(const std::string& name, const Format& fmt) : fmt_(fmt), na
 }
 
 NdiSender::~NdiSender() {
-  if (s_) NDIlib_send_destroy(s_);
+  if (s_) {
+    NDIlib_send_send_video_async_v2(s_, nullptr);  // flush: NDI lets go of the held frame
+    NDIlib_send_destroy(s_);
+  }
 }
 
-void NdiSender::send(const Frame& f) {
-  if (!s_) return;
+void NdiSender::send(FramePtr fp) {
+  if (!s_ || !fp) return;
+  const Frame& f = *fp;
   NDIlib_video_frame_v2_t v;
   v.xres = f.w;
   v.yres = f.h;
@@ -202,7 +211,8 @@ void NdiSender::send(const Frame& f) {
   v.frame_format_type = NDIlib_frame_format_type_progressive;
   v.line_stride_in_bytes = f.w * 4;
   v.p_data = const_cast<uint8_t*>(f.px.data());
-  NDIlib_send_send_video_v2(s_, &v);  // synchronous: data is copied
+  NDIlib_send_send_video_async_v2(s_, &v);  // returns at once; the buffer must stay valid until the next call
+  held_ = std::move(fp);                    // releases the previous frame, which NDI has now finished with
 }
 
 void NdiSender::sendAudio(const float* l, const float* r, int n) {

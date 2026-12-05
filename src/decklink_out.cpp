@@ -57,9 +57,11 @@ struct DeckLinkOutput::Impl : public IDeckLinkVideoOutputCallback {
   std::vector<float> fl;
   std::vector<int16_t> pcm;
 
+  int preroll = 3;
+
   Impl(int idx, const Format& f, std::function<FramePtr()> v, std::shared_ptr<AudioFifo> a,
-       std::function<void()> t)
-      : fmt(f), video(std::move(v)), audio(std::move(a)), onFrame(std::move(t)) {
+       std::function<void()> t, int pre)
+      : fmt(f), video(std::move(v)), audio(std::move(a)), onFrame(std::move(t)), preroll(std::clamp(pre, 2, 6)) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     IDeckLinkIterator* it = nullptr;
     if (FAILED(CoCreateInstance(CLSID_CDeckLinkIterator, nullptr, CLSCTX_ALL, IID_IDeckLinkIterator, (void**)&it)) ||
@@ -104,7 +106,7 @@ struct DeckLinkOutput::Impl : public IDeckLinkVideoOutputCallback {
     frameDur = fmt.fpsD;
     running = true;
     if (audioOn) out->BeginAudioPreroll();
-    for (int k = 0; k < 4; k++) scheduleOne();  // preroll
+    for (int k = 0; k < preroll; k++) scheduleOne();  // preroll: this is the card's output delay
     if (audioOn) out->EndAudioPreroll();
     if (out->StartScheduledPlayback(0, ts, 1.0) != S_OK) {
       std::fprintf(stderr, "[decklink] device %d failed to start playback\n", idx);
@@ -186,14 +188,14 @@ struct DeckLinkOutput::Impl : public IDeckLinkVideoOutputCallback {
 
 struct DeckLinkOutput::Impl {
   bool ok = false;
-  Impl(int idx, const Format&, std::function<FramePtr()>, std::shared_ptr<AudioFifo>, std::function<void()>) {
+  Impl(int idx, const Format&, std::function<FramePtr()>, std::shared_ptr<AudioFifo>, std::function<void()>, int) {
     std::fprintf(stderr, "[decklink] built without the DeckLink SDK (-DDECKLINK_SDK_DIR=...); device %d disabled\n", idx);
   }
 };
 #endif
 
 DeckLinkOutput::DeckLinkOutput(int deviceIndex, const Format& fmt, std::function<FramePtr()> video,
-                               std::shared_ptr<AudioFifo> audio, std::function<void()> onFrame)
-    : p_(new Impl(deviceIndex, fmt, std::move(video), std::move(audio), std::move(onFrame))) {}
+                               std::shared_ptr<AudioFifo> audio, std::function<void()> onFrame, int preroll)
+    : p_(new Impl(deviceIndex, fmt, std::move(video), std::move(audio), std::move(onFrame), preroll)) {}
 DeckLinkOutput::~DeckLinkOutput() = default;
 bool DeckLinkOutput::ok() const { return p_ && p_->ok; }

@@ -13,6 +13,7 @@
 #include <sstream>
 
 #include "mixer.h"
+#include "winperf.h"
 
 using json = nlohmann::json;
 
@@ -30,6 +31,7 @@ static void usage() {
       "  --fps F           25, 29.97, 30, 50, 59.94, 60 (default 29.97)\n"
       "  --name PREFIX     NDI output prefix (default MINIS) -> 'MINIS MIX 1', 'MINIS MIX 2'\n"
       "  --decklink A,B    DeckLink device index for mix 1,2; -1 = off (default 0,1)\n"
+      "  --decklink-preroll N  frames queued on the card, 2..6 (default 3; lower = less delay)\n"
       "  --font FILE       lower-third font (default C:/Windows/Fonts/segoeui.ttf)\n"
       "  --font-bold FILE  lower-third bold font (default C:/Windows/Fonts/segoeuib.ttf)\n"
       "  --graphics DIR    PNG lower-third graphics folder (default graphics)\n"
@@ -95,6 +97,7 @@ int main(int argc, char** argv) {
     else if (a == "--font-bold") cfg.fontBoldPath = val();
     else if (a == "--graphics") { cfg.graphicsDir = val(); gfxSet = true; }
     else if (a == "--config") { cfg.configPath = val(); cfgSet = true; }
+    else if (a == "--decklink-preroll") cfg.cardPreroll = std::atoi(val().c_str());
     else if (a == "--decklink") {
       cfg.cardFromCli = true;
       std::stringstream ss(val());
@@ -130,6 +133,7 @@ int main(int argc, char** argv) {
     return 1;
   }
   timeBeginPeriod(1);  // 1 ms timer resolution so the software frame timer is accurate
+  winperf::processTuning();  // Windows 11: no EcoQoS / timer throttling, slightly higher priority
 
   int rc = 0;
   {
@@ -237,6 +241,12 @@ int main(int argc, char** argv) {
       svr.Post("/api/output", [&](const httplib::Request& req, httplib::Response& res) {
         bool ok = sw.setOutput(body(req));
         reply(res, ok);
+      });
+
+      // POST /api/discovery  {"extraIps":"192.168.1.50, 192.168.1.51","groups":""}: where to look for NDI sources
+      svr.Post("/api/discovery", [&](const httplib::Request& req, httplib::Response& res) {
+        sw.setDiscovery(body(req));
+        reply(res, true);
       });
 
       svr.set_mount_point("/", web);

@@ -9,6 +9,8 @@
 #include <cstring>
 #include <fstream>
 
+#include "winperf.h"
+
 using json = nlohmann::json;
 
 static float approach(float v, float target, float step) {
@@ -95,12 +97,13 @@ void Switcher::stopMix(int m) {
 void Switcher::startMix(int m) {
   Format f;
   std::string prefix;
-  int card;
+  int card, cardPreroll;
   {
     std::lock_guard<std::mutex> l(fmtMu_);
     f = cfg_.fmt[m];
     prefix = cfg_.ndiPrefix;
     card = cfg_.decklink[m];
+    cardPreroll = cfg_.cardPreroll;
   }
   Mix& mx = mixes_[m];
   mx.peakL = 0.f;
@@ -111,7 +114,7 @@ void Switcher::startMix(int m) {
   mx.th = std::thread([this, m] { mixLoop(m); });
   if (card >= 0) {
     auto d = std::make_unique<DeckLinkOutput>(
-        card, f, [this, m] { return mixOutput(m); }, mx.audio, [this, m] { signalTick(m); });
+        card, f, [this, m] { return mixOutput(m); }, mx.audio, [this, m] { signalTick(m); }, cardPreroll);
     if (d->ok()) mx.cardDriven = true;  // this mix now runs on the card's clock
     card_[m] = std::move(d);
   }
@@ -126,7 +129,10 @@ void Switcher::startPipeline() {
 }
 
 void Switcher::start() {
-  finder_ = std::make_unique<NdiFinder>();
+  {
+    std::lock_guard<std::mutex> l(finderMu_);
+    finder_ = std::make_unique<NdiFinder>(extraIps_, ndiGroups_);
+  }
   for (int i = 0; i < kSlots; i++) slots_[i].rx.connect(slots_[i].source);
   startPipeline();
 }
@@ -250,6 +256,9 @@ void Switcher::mixLoop(int m) {
   }();
   const int W = F.w, H = F.h;
   const size_t bytes = (size_t)W * H * 4;
+  winperf::RtScope rt("Pro Audio");  // MMCSS: the mix thread is scheduled ahead of ordinary work
+  winperf::PrecisionTimer timer;     // high-resolution waitable timer: frame pacing without spinning
+  FramePool pool(8);
   const auto interval = std::chrono::microseconds(1000000LL * F.fpsD / F.fpsN);
   auto next = Clock::now(), last = next;
   uint64_t tickNo = 0;
@@ -266,7 +275,7 @@ void Switcher::mixLoop(int m) {
       mx.ticks = 0;
       next = Clock::now() + interval;
     } else {
-      std::this_thread::sleep_until(next);
+      timer.sleepUntil(next);
       next += interval;
       if (Clock::now() > next + interval * 4) next = Clock::now();
     }
@@ -348,13 +357,11 @@ void Switcher::mixLoop(int m) {
     }
     gp.ftb = ftbL;
 
-    auto out = std::make_shared<Frame>();
-    out->w = W;
-    out->h = H;
-    out->id = nextFrameId();
-    out->px.assign(bytes, 0);
-    if (!gpu_ || !gpu_->render(m, gp, *out))
+    auto out = pool.acquire(W, H);  // recycled buffer; the GPU readback overwrites every pixel
+    if (!gpu_ || !gpu_->render(m, gp, *out)) {
+      std::fill(out->px.begin(), out->px.end(), (uint8_t)0);
       for (size_t i = 3; i < bytes; i += 4) out->px[i] = 255;  // black on GPU failure
+    }
 
     // ---- audio mixer: input strip (fader, balance, mute, delay) -> per-mix route
     //      (follow video / always on / off) -> master gain + FTB -> output delay -> limiter.
@@ -441,10 +448,11 @@ void Switcher::mixLoop(int m) {
       mx.audio->push(L.data(), R.data(), n);
     }
 
-    if (mx.sender) mx.sender->send(*out);
+    FramePtr done = std::move(out);
+    if (mx.sender) mx.sender->send(done);
     {
       std::lock_guard<std::mutex> l(mx.om);
-      mx.out = std::move(out);
+      mx.out = std::move(done);
     }
   }
 }
@@ -534,7 +542,7 @@ bool Switcher::setAudio(int m, float volume, int mute, int delayMs) {
 }
 
 void Switcher::setAudioLatency(int ms) {
-  audioLatencyMs_ = std::clamp(ms, 40, 500);
+  audioLatencyMs_ = std::clamp(ms, 20, 500);
   save();
 }
 
@@ -546,6 +554,27 @@ json Switcher::meters() {
   for (int m = 0; m < kMixes; m++)
     j["mixes"].push_back(json::array({mixes_[m].peakL.load(), mixes_[m].peakR.load(), mixes_[m].grDb.load()}));
   return j;
+}
+
+void Switcher::setDiscovery(const json& j) {
+  auto clean = [](const std::string& in) {  // a list of addresses or group names: no quotes or line breaks
+    std::string o;
+    for (char c : in)
+      if (c != '"' && c != '\r' && c != '\n') o.push_back(c);
+    const size_t a = o.find_first_not_of(" \t"), b = o.find_last_not_of(" \t");
+    return a == std::string::npos ? std::string() : o.substr(a, b - a + 1);
+  };
+  {
+    std::lock_guard<std::mutex> l(finderMu_);
+    std::string extra = extraIps_, groups = ndiGroups_;
+    if (j.contains("extraIps")) extra = clean(j["extraIps"].get<std::string>());
+    if (j.contains("groups")) groups = clean(j["groups"].get<std::string>());
+    if (extra == extraIps_ && groups == ndiGroups_) return;
+    extraIps_ = extra;
+    ndiGroups_ = groups;
+    if (finder_) finder_ = std::make_unique<NdiFinder>(extraIps_, ndiGroups_);  // the old finder stops when replaced
+  }
+  save();
 }
 
 void Switcher::setLtContent(const json& j) {
@@ -599,10 +628,17 @@ json Switcher::state() {
   j["outputError"] = outErr;
   j["audioLatencyMs"] = audioLatencyMs_.load();
   json src = json::array();
-  if (finder_)
-    for (auto& s : finder_->sources())
-      if (s.find(c.ndiPrefix + " MIX") == std::string::npos) src.push_back(s);  // hide our own outputs
+  std::string extraIps, groups;
+  {
+    std::lock_guard<std::mutex> fl(finderMu_);
+    if (finder_)
+      for (auto& s : finder_->sources())
+        if (s.find(c.ndiPrefix + " MIX") == std::string::npos) src.push_back(s);  // hide our own outputs
+    extraIps = extraIps_;
+    groups = ndiGroups_;
+  }
   j["sources"] = src;
+  j["discovery"] = {{"extraIps", extraIps}, {"groups", groups}, {"count", (int)src.size()}};
   j["inputs"] = json::array();
   for (int i = 0; i < kSlots; i++) {
     FramePtr f = slots_[i].rx.latest();
@@ -733,6 +769,10 @@ void Switcher::save() {
   }
   j["lt"] = lt_.get();
   j["audioLatencyMs"] = audioLatencyMs_.load();
+  {
+    std::lock_guard<std::mutex> fl(finderMu_);
+    j["discovery"] = {{"extraIps", extraIps_}, {"groups", ndiGroups_}};
+  }
   std::ofstream(cfg_.configPath) << j.dump(2);
 }
 
@@ -793,8 +833,12 @@ void Switcher::load() {
               cfg_.decklink[k] = std::clamp(o["mixes"][k]["decklink"].get<int>(), -1, 15);
       }
     }
+    if (j.contains("discovery") && j["discovery"].is_object()) {
+      extraIps_ = j["discovery"].value("extraIps", "");
+      ndiGroups_ = j["discovery"].value("groups", "");
+    }
     if (j.contains("lt")) lt_.set(j["lt"]);
-    audioLatencyMs_ = std::clamp(j.value("audioLatencyMs", 100), 40, 500);
+    audioLatencyMs_ = std::clamp(j.value("audioLatencyMs", 60), 20, 500);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "[config] ignoring bad config: %s\n", e.what());
   }

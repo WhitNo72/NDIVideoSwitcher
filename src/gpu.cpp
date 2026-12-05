@@ -291,8 +291,12 @@ struct Gpu::Impl {
       } else {
         D3D11_MAPPED_SUBRESOURCE ms;
         if (FAILED(ctx->Map(t.t.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) return false;
-        for (int y = 0; y < h; y++)
-          std::memcpy((uint8_t*)ms.pData + (size_t)y * ms.RowPitch, px + (size_t)y * w * 4, (size_t)w * 4);
+        if (ms.RowPitch == (UINT)w * 4) {
+          std::memcpy(ms.pData, px, (size_t)w * h * 4);
+        } else {
+          for (int y = 0; y < h; y++)
+            std::memcpy((uint8_t*)ms.pData + (size_t)y * ms.RowPitch, px + (size_t)y * w * 4, (size_t)w * 4);
+        }
         ctx->Unmap(t.t.Get(), 0);
       }
       t.id = id;
@@ -375,8 +379,12 @@ struct Gpu::Impl {
 
     ctx->CopyResource(stage[mix].Get(), rt[mix].Get());
     if (FAILED(ctx->Map(stage[mix].Get(), 0, D3D11_MAP_READ, 0, &ms))) return false;
-    for (int y = 0; y < H; y++)
-      std::memcpy(out.px.data() + (size_t)y * W * 4, (const uint8_t*)ms.pData + (size_t)y * ms.RowPitch, (size_t)W * 4);
+    if (ms.RowPitch == (UINT)W * 4) {
+      std::memcpy(out.px.data(), ms.pData, (size_t)W * H * 4);
+    } else {
+      for (int y = 0; y < H; y++)
+        std::memcpy(out.px.data() + (size_t)y * W * 4, (const uint8_t*)ms.pData + (size_t)y * ms.RowPitch, (size_t)W * 4);
+    }
     ctx->Unmap(stage[mix].Get(), 0);
     return true;
   }

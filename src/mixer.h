@@ -26,6 +26,7 @@ struct SwitcherConfig {
   std::string fontBoldPath = "C:/Windows/Fonts/segoeuib.ttf";
   std::string graphicsDir = "graphics";
   std::array<int, kMixes> decklink{0, 1};  // DeckLink device index per mix, -1 = off
+  int cardPreroll = 3;  // frames queued on the card; each one adds a frame of output delay (2 = lowest, 4 = safest)
   bool fmtFromCli = false, ndiFromCli = false, cardFromCli = false;  // command-line values override saved settings
 };
 
@@ -57,6 +58,8 @@ class Switcher {
   void setAudioLatency(int ms);  // input jitter buffer, 40..500 ms
   nlohmann::json meters();       // {"inputs":[[l,r]...],"mixes":[[l,r,grDb]...]}
   void setLtContent(const nlohmann::json& j);
+  // {"extraIps": "192.168.1.50, 192.168.1.51", "groups": "public"}: where to look for NDI sources
+  void setDiscovery(const nlohmann::json& j);
   bool setInput(int slot, const nlohmann::json& j);  // {label, source, fit, blur, gain, ...}
   std::vector<std::string> graphics() { return lt_.graphics(); }
   bool saveGraphic(const std::string& name, const std::string& data) { return lt_.saveGraphic(name, data); }
@@ -131,6 +134,8 @@ class Switcher {
   mutable std::mutex fmtMu_;  // guards cfg_.fmt / ndiPrefix / decklink / outputError_ while they can change
   std::string outputError_;
   std::unique_ptr<NdiFinder> finder_;
+  std::mutex finderMu_;  // guards finder_, extraIps_, ndiGroups_
+  std::string extraIps_, ndiGroups_;  // how NDI sources are looked for
   std::array<std::unique_ptr<DeckLinkOutput>, kMixes> card_;
   std::atomic<bool> running_{false};
   std::mutex cfgMu_;
@@ -140,6 +145,6 @@ class Switcher {
   };
   std::mutex thumbMu_;
   std::map<std::string, ThumbEntry> thumbCache_;
-  std::atomic<int> audioLatencyMs_{100};
+  std::atomic<int> audioLatencyMs_{60};
   std::array<std::atomic<float>, kSlots> inPeakL, inPeakR;
 };

@@ -13,7 +13,7 @@
 class DeckLinkOutput {
  public:
   DeckLinkOutput(int deviceIndex, const Format& fmt, std::function<FramePtr()> video,
-                 std::shared_ptr<AudioFifo> audio, std::function<void()> onFrame);
+                 std::shared_ptr<AudioFifo> audio, std::function<void()> onFrame, int preroll = 3);
   ~DeckLinkOutput();
   bool ok() const;
 

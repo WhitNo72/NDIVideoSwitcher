@@ -73,6 +73,16 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
   <section id="mixes" class="mixes"></section>
   <section id="settings" class="hide">
     <div class="panel" style="margin-bottom:16px">
+      <h2>Finding NDI sources</h2>
+      <div class="sub">NDI normally finds sources by itself on the same network. If a device such as a ZowieBox is missing from the lists below, type its IP address here (several can be separated by commas) and the switcher will ask it directly. That also works across subnets and when the network blocks automatic discovery. Leave the group empty unless the device sends in an NDI group other than "public".</div>
+      <div class="grid2">
+        <label>Extra IP addresses</label><input type="text" id="dxip" placeholder="192.168.1.50, 192.168.1.51">
+        <label>NDI groups</label><input type="text" id="dgrp" placeholder="(default)">
+        <label>Found now</label><span id="dcount">-</span>
+      </div>
+      <div class="row"><button class="btn auto" id="dapply">Apply</button><span id="dmsg" class="sub" style="margin:0"></span></div>
+    </div>
+    <div class="panel" style="margin-bottom:16px">
       <h2>NDI inputs</h2>
       <div class="sub">Assign a discovered NDI source to each slot. Scaling decides how a source that is not 16:9 fills the frame: fit leaves bars, fill crops, stretch distorts, and "Fit + blurred background" fits the whole picture and fills the bars with a blurred, enlarged copy of it (use the slider for how blurry). Settings are saved automatically. A source with alpha (shown as ALPHA) can be used as a downstream key or as the lower third.</div>
       <table><thead><tr><th>#</th><th>Preview</th><th>Label</th><th>NDI source</th><th>Scaling</th><th>Signal</th></tr></thead><tbody id="slots"></tbody></table>
@@ -105,7 +115,7 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
       <div class="sub">Each input has a fader, balance, mute, channel select and lip-sync delay, plus a route per mix: <b>afv</b> follows video (program, the preview during transitions, the key source while the key is up, and the lower-third input while it is shown), <b>on</b> is always mixed in, <b>off</b> never. Input meters are pre-fader; mix meters are after the master fader and limiter. Double-click a balance slider to centre it.</div>
       <div class="console" id="console"></div>
       <div class="row"><span class="lbl">Buffer</span>
-        <select id="alat"><option value="60">60 ms</option><option value="100">100 ms</option><option value="150">150 ms</option><option value="250">250 ms</option><option value="400">400 ms</option></select>
+        <select id="alat"><option value="30">30 ms</option><option value="60">60 ms</option><option value="100">100 ms</option><option value="150">150 ms</option><option value="250">250 ms</option><option value="400">400 ms</option></select>
         <span class="sub" style="margin:0">Input jitter buffer (adds latency). Raise it if an input reports underruns.</span></div>
     </div>
   </section>
@@ -216,6 +226,7 @@ function render(s){
   for(const mx of s.mixes){const b=$('#lt'+mx.id);b.classList.toggle('ltlit',mx.lt);b.textContent=(mx.lt?'Hide on Mix ':'Show on Mix ')+mx.id;}
   renderAudio(s);
   renderOutput(s);
+  renderDiscovery(s);
 }
 
 function buildSlots(){
@@ -380,6 +391,22 @@ function renderOutput(s){
     $(`#ofps${m}`).value=best.value;$(`#ocard${m}`).value=o.decklink;});
 }
 buildOutput();
+
+// ---- NDI source discovery
+let discKey='';
+function renderDiscovery(s){
+  if(!s.discovery)return;
+  const n=s.discovery.count;
+  $('#dcount').textContent=n===0?'no NDI sources found yet':`${n} found: ${s.sources.join(', ')}`;
+  const k=JSON.stringify([s.discovery.extraIps,s.discovery.groups]);
+  if(k===discKey||$('#settings').contains(document.activeElement))return;
+  discKey=k;$('#dxip').value=s.discovery.extraIps;$('#dgrp').value=s.discovery.groups;
+}
+$('#dapply').onclick=()=>{
+  $('#dmsg').textContent='Searching...';
+  api('discovery',{extraIps:$('#dxip').value,groups:$('#dgrp').value}).then(st=>{discKey='';render(st);
+    $('#dmsg').textContent='Applied. New sources can take a few seconds to appear.';});
+};
 
 // ---- tabs
 const TABS=[['t-mix','mixes'],['t-aud','audio'],['t-set','settings'],['t-out','output']];

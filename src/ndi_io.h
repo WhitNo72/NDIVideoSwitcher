@@ -13,11 +13,14 @@
 // Discovers NDI sources on the network (refreshed in the background).
 class NdiFinder {
  public:
-  NdiFinder();
+  // extraIps: comma-separated addresses to ask directly (other subnets, or when automatic discovery is blocked).
+  // groups: comma-separated NDI groups to look in; empty = the default group.
+  explicit NdiFinder(const std::string& extraIps = "", const std::string& groups = "");
   ~NdiFinder();
   std::vector<std::string> sources();
 
  private:
+  std::string extraIps_, groups_;  // kept alive for the NDI library
   NDIlib_find_instance_t f_ = nullptr;
   std::atomic<bool> run_{true};
   std::mutex m_;
@@ -46,6 +49,7 @@ class NdiReceiver {
   std::atomic<bool> run_{true};
   std::atomic<int> chan_{0};
   AudioRing audio_;
+  FramePool pool_{6};
   std::thread t_;
 };
 
@@ -54,7 +58,8 @@ class NdiSender {
  public:
   NdiSender(const std::string& name, const Format& fmt);
   ~NdiSender();
-  void send(const Frame& f);
+  // Video is handed to NDI without a copy (async send); the frame is kept alive until the next send.
+  void send(FramePtr f);
   void sendAudio(const float* l, const float* r, int n);
 
  private:
@@ -62,4 +67,5 @@ class NdiSender {
   Format fmt_;
   std::string name_;
   std::vector<float> abuf_;
+  FramePtr held_;
 };
