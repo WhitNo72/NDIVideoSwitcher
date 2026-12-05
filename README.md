@@ -122,7 +122,7 @@ Windows has to allow desktop programs to use recording devices: **Settings > Pri
 Open "x64 Native Tools Command Prompt for VS 2026" and run:
 
 ```
-cmake -B build -G "Visual Studio 18 2026" -A x64 -DNDI_SDK_DIR="C:/Program Files/NDI/NDI 6 SDK" -DDECKLINK_SDK_DIR="./decklink_gen"
+cmake -B build -G "Visual Studio 18 2026" -A x64 -DNDI_SDK_DIR="C:/Program Files/NDI/NDI 6 SDK" -DDECKLINK_SDK_DIR="./decklink_gen" -DSPOUT_SDK_DIR="./Spout2-master"
 cmake --build build --config Release
 ```
 
@@ -151,8 +151,10 @@ Open `http://localhost:8080` (or `http://<this-pc>:8080` from another device). A
 ## Package From Source
 
 ```
-powershell.exe -ExecutionPolicy Bypass -File "./package.ps1"
+powershell.exe -ExecutionPolicy Bypass -File "./package.ps1" -Version 2.0.1
 ```
+
+The package always includes the Spout input (compiled from `./Spout2-master`) and `ffmpeg.exe` (copied from `./ffmpeg.exe`), so streaming, recording and Spout work with nothing else to install. Use `-Spout` and `-Ffmpeg` to take them from somewhere else.
 
 
 ## REST API

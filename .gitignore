@@ -1,7 +1,7 @@
 .vs/*
 build/*
-Companion Modules/companion-module-minis-switcher/node_modules/*
-Companion Modules/companion-module-minis-switcher/pkg/*
-Companion Modules/companion-module-minis-switcher/minis-switcher-*.tgz
+companion-module-minis-switcher/node_modules/*
+companion-module-minis-switcher/pkg/*
+companion-module-minis-switcher/minis-switcher-*.tgz
 build-release/*
 dist/*

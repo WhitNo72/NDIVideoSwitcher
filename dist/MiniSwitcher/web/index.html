@@ -108,6 +108,17 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
       <div class="sub">Sound from any recording device in Windows: Dante Virtual Soundcard, a desk's USB audio, an audio interface or line-in. Each one is an <b>EXT</b> strip on the Audio tab, where you also choose its channel (or pair), fader and routes. <b>afv follows</b> makes its <b>afv</b> route follow a video input, for example a lectern mic that is only heard while the lectern camera is on air. For Dante Virtual Soundcard, set it to <b>WDM</b> (not ASIO) and run it at 48 kHz. A device that is unplugged or restarts is picked up again by itself.</div>
       <div id="extcfg"></div>
     </div>
+    <div class="panel" style="margin-bottom:16px">
+      <h2>Network adapter</h2>
+      <div class="sub">On a PC with more than one network connection (for example a production network for NDI and an office or internet network), choose the one NDI should use. All NDI traffic then goes over that adapter only: the mixes sent out, the inputs received and the search for sources. <b>Automatic</b> lets NDI use every adapter. Changing the adapter takes effect when the program restarts, which takes a few seconds and stops the outputs briefly. Streams to YouTube and other servers go out on whichever adapter Windows uses to reach the internet.</div>
+      <div class="grid2">
+        <label>Adapter for NDI</label><select id="nadp"></select>
+        <label>Only on this adapter</label><label class="sub" style="margin:0"><input type="checkbox" id="nrst"> accept web control, Companion and RTMP / SRT stream inputs only on this adapter</label>
+        <label>Now using</label><span id="nnow" class="sub" style="margin:0">-</span>
+      </div>
+      <div class="sub" id="nwarn" style="color:#ff9f43;margin:6px 0 0"></div>
+      <div class="row"><button class="btn auto" id="napply">Apply</button><button class="btn cut hide" id="nrestart">Restart now</button><span id="nmsg" class="sub" style="margin:0"></span></div>
+    </div>
     <div class="panel">
       <h2>NDI network</h2>
       <div class="sub">NDI normally finds sources by itself on the same network. If a device such as a ZowieBox is missing from the NDI source lists, type its IP address here (several can be separated by commas) and the switcher will ask it directly. That also works across subnets and when the network blocks automatic discovery. Leave the group empty unless the device sends in an NDI group other than "public".</div>
@@ -644,7 +655,46 @@ buildOutput();
 
 // ---- NDI source discovery
 let discKey='';
+let netKey='';
+function adpLabel(a){return `${a.name} - ${a.ips.join(', ')}${a.up?'':' (not connected)'}`;}
+function renderNetwork(s){
+  const n=s.network; if(!n)return;
+  const byId=Object.fromEntries(n.adapters.map(a=>[a.id,a]));
+  const k=JSON.stringify([n.adapters,n.adapter,n.restrict]);
+  if(k!==netKey&&!$('#inputs').contains(document.activeElement)){netKey=k;
+    const sel=$('#nadp');
+    sel.innerHTML='<option value="">Automatic (every adapter)</option>'+n.adapters.filter(a=>a.up||a.id===n.adapter).map(a=>`<option value="${esc(a.id)}">${esc(adpLabel(a))}</option>`).join('')
+      +(n.adapter&&!byId[n.adapter]?`<option value="${esc(n.adapter)}">${esc(n.adapterName)} (missing)</option>`:'');
+    sel.value=n.adapter;$('#nrst').checked=n.restrict;}
+  setText($('#nnow'),n.activeIp?`NDI is limited to ${n.activeIp}${n.restrict?'; web control and stream inputs too (and this PC)':''}`:'NDI is using every adapter');
+  let w=n.error||'';
+  if(n.restartNeeded)w=(w?w+' ':'')+'Restart the program to use the chosen adapter.';
+  setText($('#nwarn'),w);
+  $('#nrestart').classList.toggle('hide',!n.restartNeeded);
+}
+$('#napply').onclick=async()=>{
+  const restrict=$('#nrst').checked,adp=$('#nadp').value;
+  if(restrict&&adp&&!['localhost','127.0.0.1','[::1]'].includes(location.hostname)){
+    const a=(S.network.adapters.find(x=>x.id===adp)||{ips:[]});
+    if(!a.ips.includes(location.hostname)&&!confirm('This page is not open through the chosen adapter, so it may stop responding once the restriction is in force. Apply anyway?'))return;
+  }
+  const r=await api('network',{adapter:adp,restrict});netKey='';render(r);
+  setText($('#nmsg'),r.network&&r.network.restartNeeded?'Saved.':'Applied.');
+};
+$('#nrestart').onclick=async()=>{
+  if(!confirm('Restart the switcher now? The outputs stop for a few seconds.'))return;
+  setText($('#nmsg'),'Restarting...');
+  try{await fetch('/api/restart',{method:'POST'});}catch(e){}
+  const t0=Date.now();
+  const wait=async()=>{
+    await new Promise(r=>setTimeout(r,1500));
+    try{const r=await fetch('/api/state',{cache:'no-store'});if(r.ok){location.reload();return;}}catch(e){}
+    if(Date.now()-t0<60000)wait();else setText($('#nmsg'),'The switcher has not come back. If you changed the adapter, open this page through the new address.');
+  };
+  wait();
+};
 function renderDiscovery(s){
+  renderNetwork(s);
   if(!s.discovery)return;
   const n=s.discovery.count;
   $('#dcount').textContent=n===0?'no NDI sources found yet':`${n} found: ${s.sources.join(', ')}`;

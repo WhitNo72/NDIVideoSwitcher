@@ -43,7 +43,12 @@ target_link_libraries(switcher PRIVATE Threads::Threads
   mfplat mf mfreadwrite mfuuid shell32 ole32 iphlpapi)
 
 # Spout input (optional): point SPOUT_SDK_DIR at the Spout2 folder (the one containing SPOUTSDK/).
-set(SPOUT_SDK_DIR "" CACHE PATH "Spout2 SDK folder (contains SPOUTSDK/). Optional: enables the Spout input.")
+# Defaults to the Spout2-master folder in this repository when it is there.
+set(_spout_default "")
+if(EXISTS "${CMAKE_SOURCE_DIR}/Spout2-master/SPOUTSDK")
+  set(_spout_default "${CMAKE_SOURCE_DIR}/Spout2-master")
+endif()
+set(SPOUT_SDK_DIR "${_spout_default}" CACHE PATH "Spout2 SDK folder (contains SPOUTSDK/). Optional: enables the Spout input.")
 if(SPOUT_SDK_DIR)
   set(SP_DX "${SPOUT_SDK_DIR}/SPOUTSDK/SpoutDirectX/SpoutDX")
   set(SP_GL "${SPOUT_SDK_DIR}/SPOUTSDK/SpoutGL")
@@ -108,10 +113,28 @@ add_custom_command(TARGET switcher POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory
           "${CMAKE_SOURCE_DIR}/web" "$<TARGET_FILE_DIR:switcher>/web")
 
+# ffmpeg.exe (streaming, recording, RTMP/SRT inputs) is shipped next to switcher.exe when FFMPEG_EXE is set.
+# Defaults to ffmpeg.exe in the repository root when it is there.
+set(_ffmpeg_default "")
+if(EXISTS "${CMAKE_SOURCE_DIR}/ffmpeg.exe")
+  set(_ffmpeg_default "${CMAKE_SOURCE_DIR}/ffmpeg.exe")
+endif()
+set(FFMPEG_EXE "${_ffmpeg_default}" CACHE FILEPATH "ffmpeg.exe to ship next to switcher.exe. Optional.")
+if(FFMPEG_EXE)
+  if(NOT EXISTS "${FFMPEG_EXE}")
+    message(FATAL_ERROR "FFMPEG_EXE='${FFMPEG_EXE}' does not exist.")
+  endif()
+  add_custom_command(TARGET switcher POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FFMPEG_EXE}" "$<TARGET_FILE_DIR:switcher>/ffmpeg.exe")
+endif()
+
 # ---- Packaging: `cmake --install <build folder> --prefix <folder>` writes a complete, ready-to-run copy
 # (this is what package.ps1 and the installer use).
 install(TARGETS switcher RUNTIME DESTINATION .)
 install(FILES "${NDI_SDK_DIR}/Bin/x64/Processing.NDI.Lib.x64.dll" DESTINATION .)
 install(DIRECTORY web DESTINATION .)
+if(FFMPEG_EXE)
+  install(PROGRAMS "${FFMPEG_EXE}" DESTINATION . RENAME ffmpeg.exe)
+endif()
 install(FILES launch-multiview.bat README.md THIRD-PARTY.txt DESTINATION .)
 install(DIRECTORY companion-module-minis-switcher DESTINATION . PATTERN "node_modules" EXCLUDE)

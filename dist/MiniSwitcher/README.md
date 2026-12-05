@@ -76,6 +76,15 @@ Each mix can be recorded to a file on this PC from the **Recording** panel on th
 
 Files are named after the NDI output name, the mix and the start time (for example `MINIS Mix 1 2026-12-05 18-11-54.mp4`) and are never overwritten. Recording uses ffmpeg, like streaming, so `ffmpeg.exe` must be next to `switcher.exe` (or given with `--ffmpeg`). A recording does not start by itself when the program starts. If a mix restarts because its output format changed while recording, the recording continues in a new file.
 
+## Network adapter
+
+On a PC with more than one network connection, for example a production network for NDI and an office or internet network, choose the one NDI uses under **Inputs → Network adapter**. All NDI traffic then goes over that adapter: the mixes sent out, the inputs received and the search for sources. **Automatic** (the default) lets NDI use every adapter.
+
+- The adapter is remembered by its Windows id, so it keeps working if its address changes. If it is missing or unplugged when the program starts, NDI uses every adapter and the panel says so.
+- NDI can only be pointed at an adapter when it starts, so a change takes effect after a restart. **Restart now** does that from the web page and takes a few seconds. Your own NDI settings from NDI Access Manager (groups, discovery servers) are kept; the switcher writes its own copy of them with the adapter added, in an `ndi` folder next to `switcher.json`.
+- **Only on this adapter** also limits **web control** (the web page, the REST API and Companion) and listening **RTMP / SRT stream inputs** to that adapter. Requests from this PC itself are always accepted, so a browser or Companion on the same PC keeps working. A stream input started after the change listens only on the adapter's address, so an encoder on this PC must then send to that address rather than `localhost`. Web control changes at once; a running stream input changes when it is next started.
+- Streams out to YouTube and other servers, and stream inputs that pull from a server, go out on whichever adapter Windows uses to reach that server.
+
 ## Audio mixer
 
 Open the **Audio** tab. Every input has a channel strip, each mix has a master strip, and both have meters.
@@ -113,7 +122,7 @@ Windows has to allow desktop programs to use recording devices: **Settings > Pri
 Open "x64 Native Tools Command Prompt for VS 2026" and run:
 
 ```
-cmake -B build -G "Visual Studio 18 2026" -A x64 -DNDI_SDK_DIR="C:/Program Files/NDI/NDI 6 SDK" -DDECKLINK_SDK_DIR="./decklink_gen"
+cmake -B build -G "Visual Studio 18 2026" -A x64 -DNDI_SDK_DIR="C:/Program Files/NDI/NDI 6 SDK" -DDECKLINK_SDK_DIR="./decklink_gen" -DSPOUT_SDK_DIR="./Spout2-master"
 cmake --build build --config Release
 ```
 
@@ -142,8 +151,10 @@ Open `http://localhost:8080` (or `http://<this-pc>:8080` from another device). A
 ## Package From Source
 
 ```
-powershell.exe -ExecutionPolicy Bypass -File "./package.ps1"
+powershell.exe -ExecutionPolicy Bypass -File "./package.ps1" -Version 2.0.1
 ```
+
+The package always includes the Spout input (compiled from `./Spout2-master`) and `ffmpeg.exe` (copied from `./ffmpeg.exe`), so streaming, recording and Spout work with nothing else to install. Use `-Spout` and `-Ffmpeg` to take them from somewhere else.
 
 
 ## REST API
@@ -167,6 +178,8 @@ All POST bodies are JSON; every call returns the full state. Mixes are `1..2`, i
 | `POST /api/audio` | `{"latencyMs":40..500}` input jitter buffer |
 | `POST /api/mix/{m}/record` | `{"action":"start"|"stop"|"toggle","folder","format":"mp4"|"mov"|"mkv","encoder":"x264"|"nvenc"|"qsv"|"amf","bitrateKbps","audioKbps"}`. Without `action` it only saves the settings. Each mix in the state has `record` (`active`, `seconds`, `file`, `error`, ...) |
 | `POST /api/output` | `{"ndiPrefix":"MINIS","mixes":[{"width":1920,"height":1080,"fps":29.97,"decklink":0,"ndi":true},{"width":1280,"height":720,"fps":25,"decklink":-1}]}`. Any subset; a `null` entry leaves that mix alone; flat `width`/`height`/`fps` apply to both mixes. `"ndi":false` turns a mix's NDI output off without restarting it. Only changed mixes restart; 400 with `outputError` in the state if one fails |
+| `POST /api/network` | `{"adapter":"<id from state.network.adapters>"\|"","restrict":true\|false}`. `""` = every adapter. The adapter takes effect at the next start (`state.network.restartNeeded`); `restrict` at once |
+| `POST /api/restart` | Closes the program and starts it again with the same command line (about a second, then the outputs come back) |
 | `GET /api/graphics` | list of PNG files |
 | `POST /api/graphic?name=lt.png` | raw PNG bytes in the body (upload) |
 | `GET /api/thumb/{pgm\|pvw\|in}/{n}?w=320&q=60` | JPEG preview, 16:9 letterboxed; `w` 64-1280 (width), `q` 20-95 (quality) |

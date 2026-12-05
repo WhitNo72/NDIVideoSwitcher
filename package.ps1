@@ -11,10 +11,15 @@
   Examples:
     .\package.ps1
     .\package.ps1 -DeckLink "C:/path/to/DeckLink SDK/Win/Include" -Version 0.2.0 -Clean
+
+  The Spout input is compiled in from .\Spout2-master and .\ffmpeg.exe is shipped next to switcher.exe
+  (use -Spout / -Ffmpeg to point somewhere else).
 #>
 param(
   [string]$Ndi = 'C:/Program Files/NDI/NDI 6 SDK',
   [string]$DeckLink = '',
+  [string]$Spout = (Join-Path $PSScriptRoot 'Spout2-master'),
+  [string]$Ffmpeg = (Join-Path $PSScriptRoot 'ffmpeg.exe'),
   [string]$Version = '0.1.0',
   [string]$Build = (Join-Path $PSScriptRoot 'build-release'),
   [string]$Out = (Join-Path $PSScriptRoot 'dist'),
@@ -31,9 +36,19 @@ function Run([string]$exe, [string[]]$a) {
   if ($LASTEXITCODE -ne 0) { throw "$exe failed (exit code $LASTEXITCODE)" }
 }
 
+if (-not (Test-Path (Join-Path $Spout 'SPOUTSDK\SpoutDirectX\SpoutDX\SpoutDX.cpp'))) {
+  throw "The Spout2 SDK was not found at '$Spout'. Pass -Spout with the folder that contains SPOUTSDK\."
+}
+if (-not (Test-Path $Ffmpeg -PathType Leaf)) {
+  throw "ffmpeg.exe was not found at '$Ffmpeg'. Pass -Ffmpeg with the path to ffmpeg.exe."
+}
+$Spout = (Resolve-Path $Spout).Path -replace '\\', '/'
+$Ffmpeg = (Resolve-Path $Ffmpeg).Path -replace '\\', '/'
+
 if ($Clean -and (Test-Path $Build)) { Remove-Item -Recurse -Force $Build }
 
-$cfg = @('-S', $PSScriptRoot, '-B', $Build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', "-DNDI_SDK_DIR=$Ndi")
+$cfg = @('-S', $PSScriptRoot, '-B', $Build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', "-DNDI_SDK_DIR=$Ndi",
+         "-DSPOUT_SDK_DIR=$Spout", "-DFFMPEG_EXE=$Ffmpeg")
 if ($DeckLink) { $cfg += "-DDECKLINK_SDK_DIR=$DeckLink" }
 Write-Host '== Configuring' -ForegroundColor Cyan
 Run 'cmake' $cfg

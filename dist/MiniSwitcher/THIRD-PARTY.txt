@@ -8,8 +8,11 @@ under the licence that comes with the NDI SDK.
 Blackmagic Design DeckLink output uses the Blackmagic Desktop Video driver, which is installed separately
 by the user. DeckLink is a trademark of Blackmagic Design Pty. Ltd. https://www.blackmagicdesign.com
 
-RTMP / SRT streaming runs ffmpeg (https://ffmpeg.org) as a separate program. It is not included in this package;
-the user downloads it and accepts its licence (the common Windows builds are GPL).
+Streaming, recording and RTMP / SRT inputs run FFmpeg (https://ffmpeg.org) as a separate program. This package
+includes ffmpeg.exe unmodified, an "essentials" build from https://www.gyan.dev/ffmpeg/builds/. That build is
+licensed under the GNU General Public License version 3 (https://www.gnu.org/licenses/gpl-3.0.html); its source
+code is available from https://ffmpeg.org/download.html and the build page above. FFmpeg is a trademark of
+Fabrice Bellard.
 
 Libraries compiled into switcher.exe:
 
@@ -18,7 +21,7 @@ Libraries compiled into switcher.exe:
   stb_truetype, stb_image,
   stb_image_write (Sean Barrett) ...... public domain / MIT   https://github.com/nothings/stb
 
-Spout2 SDK (Lynn Jarvis and contributors), optional, compiled in only with SPOUT_SDK_DIR ... BSD 2-clause
+  Spout2 SDK (Lynn Jarvis and contributors) ... BSD 2-clause
   https://github.com/leadedge/Spout2
 
 The Bitfocus Companion module in companion-module-minis-switcher uses the @companion-module/base library
