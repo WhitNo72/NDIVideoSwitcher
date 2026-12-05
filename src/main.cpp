@@ -31,6 +31,7 @@ static void usage() {
       "  --fps F           25, 29.97, 30, 50, 59.94, 60 (default 29.97)\n"
       "  --name PREFIX     NDI output prefix (default MINIS) -> 'MINIS MIX 1', 'MINIS MIX 2'\n"
       "  --decklink A,B    DeckLink device index for mix 1,2; -1 = off (default 0,1)\n"
+      "  --ffmpeg PATH     ffmpeg.exe for RTMP/SRT in and out (default: next to the program, else the PATH)\n"
       "  --decklink-preroll N  frames queued on the card, 2..6 (default 3; lower = less delay)\n"
       "  --font FILE       lower-third font (default C:/Windows/Fonts/segoeui.ttf)\n"
       "  --font-bold FILE  lower-third bold font (default C:/Windows/Fonts/segoeuib.ttf)\n"
@@ -97,6 +98,7 @@ int main(int argc, char** argv) {
     else if (a == "--font-bold") cfg.fontBoldPath = val();
     else if (a == "--graphics") { cfg.graphicsDir = val(); gfxSet = true; }
     else if (a == "--config") { cfg.configPath = val(); cfgSet = true; }
+    else if (a == "--ffmpeg") cfg.ffmpegPath = val();
     else if (a == "--decklink-preroll") cfg.cardPreroll = std::atoi(val().c_str());
     else if (a == "--decklink") {
       cfg.cardFromCli = true;
@@ -180,6 +182,25 @@ int main(int argc, char** argv) {
         auto jpg = sw.thumb(req.matches[1], std::stoi(req.matches[2]), w, q);
         res.set_header("Cache-Control", "no-store");
         res.set_content(std::string(jpg.begin(), jpg.end()), "image/jpeg");
+      });
+
+      // POST /api/mix/{1|2}/stream  {"action":"start|stop|toggle","url","key","bitrateKbps","height","encoder",...}
+      svr.Post(R"(/api/mix/(\d+)/stream)", [&](const httplib::Request& req, httplib::Response& res) {
+        std::string err;
+        const bool ok = sw.setStreamOut(std::stoi(req.matches[1]), body(req), err);
+        json s = sw.state();
+        if (!err.empty()) s["error"] = err;
+        res.status = ok ? 200 : 400;
+        res.set_content(s.dump(), "application/json");
+      });
+      // POST /api/input/{1..8}/rtmp  {"action":"start|stop","mode":"listen|pull","port","path","url","width","height","fps","audio"}
+      svr.Post(R"(/api/input/(\d+)/rtmp)", [&](const httplib::Request& req, httplib::Response& res) {
+        std::string err;
+        const bool ok = sw.setRtmpIn(std::stoi(req.matches[1]), body(req), err);
+        json s = sw.state();
+        if (!err.empty()) s["error"] = err;
+        res.status = ok ? 200 : 400;
+        res.set_content(s.dump(), "application/json");
       });
 
       // POST /api/mix/{1|2}/{preview|program|cut|auto|transition|ftb|lt|dsk|audio}

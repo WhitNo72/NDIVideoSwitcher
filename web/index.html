@@ -36,7 +36,7 @@ button.in.off{opacity:.45}
 .btn{padding:9px 16px;background:#252c36;border:1px solid var(--line);border-radius:6px;color:var(--txt);cursor:pointer;font-weight:600}
 .btn:hover{background:#2e3744}.btn.cut{background:var(--pgm);border-color:var(--pgm)}.btn.auto{background:var(--acc);border-color:var(--acc)}
 .btn.lit{background:var(--pgm);border-color:var(--pgm)}.btn.ltlit{background:#c98a00;border-color:#c98a00}
-select,input[type=text],input[type=number]{background:#0f1318;border:1px solid var(--line);color:var(--txt);padding:7px;border-radius:5px;font-size:13px}
+select,input[type=text],input[type=number],input[type=password]{background:#0f1318;border:1px solid var(--line);color:var(--txt);padding:7px;border-radius:5px;font-size:13px}
 .bar{height:6px;background:#0f1318;border-radius:3px;overflow:hidden;margin-top:10px}.bar i{display:block;height:100%;width:0;background:var(--acc)}
 table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;font-size:13px}
 td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
@@ -64,7 +64,7 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
 <body>
 <header>
   <h1>Mini Switcher</h1>
-  <nav><button id="t-mix" class="sel">Mixers</button><button id="t-aud">Audio</button><button id="t-set">Inputs &amp; Lower third</button><button id="t-out">Output</button></nav>
+  <nav><button id="t-mix" class="sel">Mixers</button><button id="t-aud">Audio</button><button id="t-set">Inputs &amp; Lower third</button><button id="t-out">Output</button><button id="t-str">Streaming</button></nav>
   <a class="btn sm" href="/multiview.html" target="_blank" style="text-decoration:none">Multiview</a>
   <span><span class="dot" id="conn"></span><span id="fmt">offline</span></span>
 </header>
@@ -141,6 +141,19 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
       <div class="row"><button class="btn auto" id="oapply">Apply</button><button class="btn" id="ocopy">Copy Mix 1 format to Mix 2</button><span id="oerr" class="sub" style="margin:0"></span></div>
     </div>
   </section>
+  <section id="stream" class="hide">
+    <div class="panel">
+      <h2>Stream out (RTMP / SRT)</h2>
+      <div class="sub">Sends a mix to YouTube, Twitch, Facebook or any RTMP / SRT server. The picture and sound are exactly what the mix sends out. ffmpeg does the encoding; <b>nvenc</b>, <b>qsv</b> and <b>amf</b> use the graphics card and leave the processor free. Changing a mix's resolution restarts its stream. The stream key is stored in the settings file on this PC and never shown again. A stream does not start by itself when the program starts.</div>
+      <div id="ffwarn" class="sub" style="color:#ff9f43"></div>
+      <div class="cols" id="sout"></div>
+    </div>
+    <div class="panel" style="margin-top:14px">
+      <h2>Stream in (RTMP / SRT)</h2>
+      <div class="sub"><b>Listen</b> waits for an encoder (OBS, a phone, a camera) to publish to this PC: point it at the address shown, for example <code>rtmp://this-pc:1935/live/cam1</code>. <b>Pull</b> connects to a server and plays a stream from it. Starting a stream input takes over the slot from NDI; choosing an NDI source for the slot again stops it. The picture is fitted into the size you choose with black bars, so choose the same shape as the source. Sound that arrives later than the picture can be matched with the delay on the Audio tab. Anyone who can reach the port can publish into a listening input: use a hard-to-guess path.</div>
+      <div id="sin"></div>
+    </div>
+  </section>
 </main>
 <script>
 const $=s=>document.querySelector(s);
@@ -195,7 +208,7 @@ function fillDsk(m,s){
 }
 
 function render(s){
-  if(!s||!s.mixes)return; S=s;
+  if(!s||!s.mixes)return; S=s; renderStream(s);
   $('#conn').className='dot on'; const fs=s.mixes.map(mx=>`${mx.format.w}x${mx.format.h} @ ${(mx.format.fpsN/mx.format.fpsD).toFixed(2)}`);
   $('#fmt').textContent=fs[0]===fs[1]?fs[0]:`M1 ${fs[0]} | M2 ${fs[1]}`;
   $('#gpuwarn').classList.toggle('hide',s.gpu!==false);
@@ -408,8 +421,87 @@ $('#dapply').onclick=()=>{
     $('#dmsg').textContent='Applied. New sources can take a few seconds to appear.';});
 };
 
+// ---- streaming (RTMP / SRT in and out)
+function setText(el,t){if(el&&el.textContent!==t)el.textContent=t;}
+const STATE_TXT={idle:'Not streaming',starting:'Connecting...',live:'LIVE',waiting:'Waiting',error:'Problem'};
+const NUM=(id,min,max,w)=>`<input type="number" id="${id}" min="${min}" max="${max}" style="width:${w}px">`;
+function buildStream(){
+  let h='';
+  for(const m of [1,2]) h+=`<div><h3>Mix ${m}</h3><div class="grid2">
+    <label>Address</label><input type="text" id="so${m}url" placeholder="rtmp://a.rtmp.youtube.com/live2" maxlength="300">
+    <label>Stream key</label><input type="password" id="so${m}key" autocomplete="off" maxlength="200">
+    <label>Encoder</label><select id="so${m}enc"><option value="x264">x264 (processor)</option><option value="nvenc">NVIDIA NVENC</option><option value="qsv">Intel Quick Sync</option><option value="amf">AMD AMF</option></select>
+    <label>Video bitrate (kbit/s)</label>${NUM('so'+m+'br',300,50000,90)}
+    <label>Stream height</label><select id="so${m}h"><option value="0">Same as the mix</option><option value="1080">1080</option><option value="720">720</option><option value="540">540</option><option value="480">480</option><option value="360">360</option></select>
+    <label>Keyframe every (s)</label>${NUM('so'+m+'ki',1,10,60)}
+    <label>Audio bitrate (kbit/s)</label>${NUM('so'+m+'ab',64,320,70)}
+  </div><div class="row"><button class="btn auto" id="so${m}go">Start streaming</button><button class="btn" id="so${m}save">Save settings</button><span id="so${m}st" class="sub" style="margin:0"></span></div></div>`;
+  $('#sout').innerHTML=h;
+  for(const m of [1,2]){
+    const body=()=>{const b={url:$(`#so${m}url`).value.trim(),encoder:$(`#so${m}enc`).value,bitrateKbps:+$(`#so${m}br`).value,height:+$(`#so${m}h`).value,keyintSec:+$(`#so${m}ki`).value,audioKbps:+$(`#so${m}ab`).value};
+      const k=$(`#so${m}key`).value; if(k) b.key=k; return b;};
+    $(`#so${m}save`).onclick=()=>api(`mix/${m}/stream`,body()).then(r=>{$(`#so${m}key`).value='';strKey.out[m]='';strMsg.out[m]='';render(r);});
+    $(`#so${m}go`).onclick=async()=>{const b=body();const live=['starting','live'].includes(S.mixes[m-1].stream.state);b.action=live?'stop':'start';
+      const r=await api(`mix/${m}/stream`,b);$(`#so${m}key`).value='';strKey.out[m]='';strMsg.out[m]=(r.error&&!live)?r.error:'';render(r);};
+  }
+  let r='';
+  for(let i=1;i<=8;i++) r+=`<div class="row" style="border-top:1px solid var(--line);padding-top:10px;align-items:center">
+    <b style="min-width:62px">Input ${i}</b>
+    <select id="si${i}mode"><option value="listen">Listen</option><option value="pull">Pull</option></select>
+    <span id="si${i}l">Port ${NUM('si'+i+'port',1024,65535,70)} Path <input type="text" id="si${i}path" style="width:130px" maxlength="80"></span>
+    <span id="si${i}p" class="hide"><input type="text" id="si${i}url" style="width:260px" placeholder="rtmp://server/live/name" maxlength="300"></span>
+    <select id="si${i}size"><option value="1280x720">1280 x 720</option><option value="1920x1080">1920 x 1080</option><option value="960x540">960 x 540</option><option value="854x480">854 x 480</option><option value="3840x2160">3840 x 2160</option></select>
+    <select id="si${i}fps"><option>25</option><option>30</option><option>50</option><option>60</option></select> fps
+    <label class="sub" style="margin:0"><input type="checkbox" id="si${i}aud"> sound</label>
+    <button class="btn sm auto" id="si${i}go">Start</button>
+    <span id="si${i}st" class="sub" style="margin:0"></span></div>`;
+  $('#sin').innerHTML=r;
+  for(let i=1;i<=8;i++){
+    const show=()=>{const l=$(`#si${i}mode`).value==='listen';$(`#si${i}l`).classList.toggle('hide',!l);$(`#si${i}p`).classList.toggle('hide',l);};
+    $(`#si${i}mode`).onchange=show;
+    $(`#si${i}go`).onclick=async()=>{
+      const [w,h]=$(`#si${i}size`).value.split('x').map(Number);
+      const live=S.inputs[i-1].rtmp.active;
+      const b={action:live?'stop':'start',mode:$(`#si${i}mode`).value,port:+$(`#si${i}port`).value,path:$(`#si${i}path`).value.trim(),url:$(`#si${i}url`).value.trim(),width:w,height:h,fps:+$(`#si${i}fps`).value,audio:$(`#si${i}aud`).checked};
+      const r=await api(`input/${i}/rtmp`,b);strKey.inp[i]='';strMsg.inp[i]=(r.error&&!live)?r.error:'';render(r);};
+    show();
+  }
+}
+const strKey={out:{},inp:{}},strMsg={out:{},inp:{}};
+function renderStream(s){
+  const warn=s.ffmpeg&&!s.ffmpeg.found?'ffmpeg was not found. Streaming needs ffmpeg.exe: put it in the same folder as the program (download a "release essentials" build from gyan.dev), then restart the program.':'';
+  setText($('#ffwarn'),warn);
+  const ae=document.activeElement,editing=!!(ae&&$('#stream').contains(ae)&&ae.matches('input,select'));
+  for(const mx of s.mixes){
+    const m=mx.id,st=mx.stream; if(!st)continue;
+    const k=JSON.stringify([st.url,st.encoder,st.bitrateKbps,st.height,st.keyintSec,st.audioKbps,st.hasKey]);
+    if(k!==strKey.out[m]&&!editing){strKey.out[m]=k;
+      $(`#so${m}url`).value=st.url;$(`#so${m}enc`).value=st.encoder;$(`#so${m}br`).value=st.bitrateKbps;$(`#so${m}h`).value=String(st.height);
+      $(`#so${m}ki`).value=st.keyintSec;$(`#so${m}ab`).value=st.audioKbps;$(`#so${m}key`).placeholder=st.hasKey?'(saved - type to replace)':'';}
+    const live=['starting','live'].includes(st.state);
+    setText($(`#so${m}go`),live?'Stop streaming':'Start streaming');$(`#so${m}go`).classList.toggle('auto',!live);$(`#so${m}go`).classList.toggle('cut',live);
+    let t=STATE_TXT[st.state]||st.state; if(st.state==='live'&&st.kbps>0)t+=' - '+Math.round(st.kbps)+' kbit/s'; const em=st.error||strMsg.out[m]; if(em&&!live)t+=' - '+em; else if(st.error)t+=' - '+st.error;
+    setText($(`#so${m}st`),t);
+  }
+  for(const inp of s.inputs){
+    const i=inp.slot,r=inp.rtmp; if(!r)continue;
+    const k=JSON.stringify([r.mode,r.port,r.path,r.url,r.width,r.height,r.fps,r.audio]);
+    if(k!==strKey.inp[i]&&!editing){strKey.inp[i]=k;
+      $(`#si${i}mode`).value=r.mode;$(`#si${i}port`).value=r.port;$(`#si${i}path`).value=r.path;$(`#si${i}url`).value=r.url;
+      const sz=r.width+'x'+r.height;if(![...$(`#si${i}size`).options].some(o=>o.value===sz))$(`#si${i}size`).add(new Option(r.width+' x '+r.height,sz));
+      $(`#si${i}size`).value=sz;$(`#si${i}fps`).value=String(r.fps);$(`#si${i}aud`).checked=r.audio;
+      $(`#si${i}l`).classList.toggle('hide',r.mode!=='listen');$(`#si${i}p`).classList.toggle('hide',r.mode==='listen');}
+    setText($(`#si${i}go`),r.active?'Stop':'Start');$(`#si${i}go`).classList.toggle('auto',!r.active);$(`#si${i}go`).classList.toggle('cut',r.active);
+    let t=r.active?(r.state==='live'?'LIVE':'Waiting for the stream'):'';
+    if(r.active&&r.mode==='listen'&&r.state!=='live')t+=' at rtmp://'+location.hostname+':'+r.port+'/'+r.path;
+    const em=r.error||strMsg.inp[i]; if(em)t+=(t?' - ':'')+em;
+    setText($(`#si${i}st`),t);
+  }
+}
+buildStream();
+
 // ---- tabs
-const TABS=[['t-mix','mixes'],['t-aud','audio'],['t-set','settings'],['t-out','output']];
+const TABS=[['t-mix','mixes'],['t-aud','audio'],['t-set','settings'],['t-out','output'],['t-str','stream']];
 for(const [t,sec] of TABS)
   $('#'+t).onclick=()=>{for(const [t2,s2] of TABS){$('#'+t2).classList.toggle('sel',t2===t);$('#'+s2).classList.toggle('hide',s2!==sec);}};
 

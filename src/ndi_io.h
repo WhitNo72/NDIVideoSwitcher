@@ -36,6 +36,7 @@ class NdiReceiver {
   ~NdiReceiver();
   void connect(const std::string& source);
   FramePtr latest();
+  void feedVideo(FramePtr f);  // a picture that did not come from NDI (an RTMP input)
   bool connected();  // got a frame within the last 2 s
   AudioRing& audio() { return audio_; }
   void setChanMode(int m) { chan_ = m; }  // see pushAudio in ndi_io.cpp

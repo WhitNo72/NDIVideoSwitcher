@@ -109,6 +109,14 @@ FramePtr NdiReceiver::latest() {
   return last_;
 }
 
+void NdiReceiver::feedVideo(FramePtr f) {
+  {
+    std::lock_guard<std::mutex> l(m_);
+    last_ = std::move(f);
+  }
+  lastMs_ = nowMs();
+}
+
 bool NdiReceiver::connected() {
   long long t = lastMs_;
   return t > 0 && nowMs() - t < 2000;

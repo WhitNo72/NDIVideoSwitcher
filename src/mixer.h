@@ -17,6 +17,7 @@
 #include "gpu.h"
 #include "lowerthird.h"
 #include "ndi_io.h"
+#include "stream.h"
 
 struct SwitcherConfig {
   std::array<Format, kMixes> fmt;  // output format of each mix
@@ -26,6 +27,7 @@ struct SwitcherConfig {
   std::string fontBoldPath = "C:/Windows/Fonts/segoeuib.ttf";
   std::string graphicsDir = "graphics";
   std::array<int, kMixes> decklink{0, 1};  // DeckLink device index per mix, -1 = off
+  std::string ffmpegPath;  // empty = ffmpeg.exe next to the program, else on the PATH
   int cardPreroll = 3;  // frames queued on the card; each one adds a frame of output delay (2 = lowest, 4 = safest)
   bool fmtFromCli = false, ndiFromCli = false, cardFromCli = false;  // command-line values override saved settings
 };
@@ -68,6 +70,14 @@ class Switcher {
   std::vector<uint8_t> thumb(const std::string& kind, int idx, int width = 320, int quality = 60);
   FramePtr mixOutput(int mix0);                                  // 0-based
 
+  // RTMP / SRT out of a mix. {"action":"start"|"stop"|"toggle", "url", "key", "bitrateKbps", "height",
+  // "encoder":"x264|nvenc|qsv|amf", "keyintSec", "audioKbps"}: any subset; settings are remembered.
+  // On failure returns false and puts a sentence for the user in `err`.
+  bool setStreamOut(int mix, const nlohmann::json& j, std::string& err);
+  // RTMP / SRT into an input slot. {"action":"start"|"stop", "mode":"listen"|"pull", "port", "path", "url",
+  // "width", "height", "fps", "audio"}.
+  bool setRtmpIn(int slot, const nlohmann::json& j, std::string& err);
+
  private:
   using Clock = std::chrono::steady_clock;
   struct Slot {
@@ -81,6 +91,9 @@ class Switcher {
     std::atomic<int> delayMs{0};    // lip-sync delay for this input
     std::array<std::atomic<int>, kMixes> route;  // per mix: 0 follow video, 1 always on, 2 off
     NdiReceiver rx;
+    StreamInSettings rtmpCfg;
+    bool rtmpWanted = false;           // was running when the settings were saved: start again at launch
+    std::unique_ptr<StreamIn> rtmpIn;  // declared after rx: stops first when the slot is destroyed
   };
   struct Mix {
     std::mutex m;
@@ -111,8 +124,15 @@ class Switcher {
     std::condition_variable tcv;
     int ticks = 0;
     std::thread th;
+    std::mutex sm;  // guards the stream fields below
+    StreamSettings streamCfg;
+    std::shared_ptr<StreamOut> stream;
+    std::string streamErr;
+    bool streamResume = false;  // was live when the mix was restarted for a format change
   };
 
+  nlohmann::json streamJson(Mix& mx);
+  nlohmann::json rtmpJson(Slot& s);
   FramePtr inputFrame(int input);
   void mixLoop(int m);
   void signalTick(int m);
@@ -146,5 +166,7 @@ class Switcher {
   std::mutex thumbMu_;
   std::map<std::string, ThumbEntry> thumbCache_;
   std::atomic<int> audioLatencyMs_{60};
+  std::string ffmpeg_;    // located ffmpeg, "" if none
+  std::mutex rtmpMu_;     // guards the slots' rtmp fields
   std::array<std::atomic<float>, kSlots> inPeakL, inPeakR;
 };

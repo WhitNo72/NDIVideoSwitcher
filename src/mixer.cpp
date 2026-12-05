@@ -46,6 +46,44 @@ static json outputJson(const SwitcherConfig& c) {
                      {"fps", (double)c.fmt[k].fpsN / c.fmt[k].fpsD}, {"decklink", c.decklink[k]}});
   return {{"ndiPrefix", c.ndiPrefix}, {"mixes", mixes}};
 }
+static int jint(const json& j, const char* k, int d) {
+  if (!j.contains(k) || !j[k].is_number()) return d;
+  return (int)std::lround(j[k].get<double>());
+}
+static std::string jstr(const json& j, const char* k, const std::string& d) {
+  return j.contains(k) && j[k].is_string() ? j[k].get<std::string>() : d;
+}
+static json streamSettingsJson(const StreamSettings& s, bool withKey) {
+  json j = {{"url", s.url}, {"bitrateKbps", s.bitrateKbps}, {"height", s.height}, {"encoder", s.encoder},
+            {"keyintSec", s.keyintSec}, {"audioKbps", s.audioKbps}};
+  if (withKey) j["key"] = s.key;  // only ever written to the settings file, never sent to the web page
+  return j;
+}
+static json rtmpSettingsJson(const StreamInSettings& s) {
+  return {{"mode", s.mode}, {"port", s.port}, {"path", s.path}, {"url", s.url},
+          {"width", s.width}, {"height", s.height}, {"fps", s.fps}, {"audio", s.audio}};
+}
+static StreamSettings streamSettingsFrom(const json& j, StreamSettings s) {
+  s.url = jstr(j, "url", s.url);
+  s.key = jstr(j, "key", s.key);
+  s.bitrateKbps = jint(j, "bitrateKbps", s.bitrateKbps);
+  s.height = jint(j, "height", s.height);
+  s.encoder = jstr(j, "encoder", s.encoder);
+  s.keyintSec = jint(j, "keyintSec", s.keyintSec);
+  s.audioKbps = jint(j, "audioKbps", s.audioKbps);
+  return s;
+}
+static StreamInSettings rtmpSettingsFrom(const json& j, StreamInSettings s) {
+  s.mode = jstr(j, "mode", s.mode);
+  s.port = jint(j, "port", s.port);
+  s.path = jstr(j, "path", s.path);
+  s.url = jstr(j, "url", s.url);
+  s.width = jint(j, "width", s.width);
+  s.height = jint(j, "height", s.height);
+  s.fps = jint(j, "fps", s.fps);
+  if (j.contains("audio") && j["audio"].is_boolean()) s.audio = j["audio"].get<bool>();
+  return s;
+}
 static bool formatSane(const Format& f) {
   return f.w >= 320 && f.w <= 7680 && f.h >= 180 && f.h <= 4320 && (f.w % 2) == 0 && (f.h % 2) == 0 &&
          f.fpsN > 0 && f.fpsD > 0;
@@ -64,11 +102,14 @@ Switcher::Switcher(const SwitcherConfig& cfg)
     : cfg_(cfg), lt_(cfg.fontPath, cfg.fontBoldPath, cfg.graphicsDir) {
   for (int i = 0; i < kSlots; i++) {
     slots_[i].label = "Input " + std::to_string(i + 1);
+    slots_[i].rtmpCfg.port = 1935 + i;  // each listening RTMP input needs its own port
+    slots_[i].rtmpCfg.path = "live/cam" + std::to_string(i + 1);
     for (auto& r : slots_[i].route) r = 0;
     inPeakL[i] = 0.f;
     inPeakR[i] = 0.f;
   }
   load();
+  ffmpeg_ = locateFfmpeg(cfg_.ffmpegPath);
   gpu_ = std::make_unique<Gpu>(cfg_.fmt);
   gpuOk_ = gpu_->ok();
 }
@@ -82,6 +123,20 @@ void Switcher::stopMix(int m) {
   mx.tcv.notify_all();
   if (mx.th.joinable()) mx.th.join();
   mx.sender.reset();
+  {  // a stream carries the mix's picture size, so it stops with the mix (and resumes if the mix is restarted)
+    std::shared_ptr<StreamOut> st;
+    {
+      std::lock_guard<std::mutex> l(mx.sm);
+      st = std::move(mx.stream);
+      mx.stream.reset();
+    }
+    mx.streamResume = false;
+    if (st) {
+      const std::string s = st->status().state;
+      mx.streamResume = (s == "starting" || s == "live");
+      st->stop();
+    }
+  }
   mx.cardDriven = false;
   {
     std::lock_guard<std::mutex> l(mx.tm);
@@ -118,6 +173,13 @@ void Switcher::startMix(int m) {
     if (d->ok()) mx.cardDriven = true;  // this mix now runs on the card's clock
     card_[m] = std::move(d);
   }
+  if (mx.streamResume) {  // the mix was restarted (new size or card): carry on streaming
+    mx.streamResume = false;
+    std::string e;
+    json go = json::object();
+    go["action"] = "start";
+    if (!setStreamOut(m + 1, go, e)) std::fprintf(stderr, "[stream] mix %d did not restart: %s\n", m + 1, e.c_str());
+  }
 }
 
 void Switcher::stopPipeline() {
@@ -135,6 +197,13 @@ void Switcher::start() {
   }
   for (int i = 0; i < kSlots; i++) slots_[i].rx.connect(slots_[i].source);
   startPipeline();
+  for (int i = 0; i < kSlots; i++)  // RTMP inputs that were listening when the program last ran
+    if (slots_[i].rtmpWanted) {
+      std::string e;
+      json go = json::object();
+      go["action"] = "start";
+      if (!setRtmpIn(i + 1, go, e)) std::fprintf(stderr, "[rtmp] input %d did not start: %s\n", i + 1, e.c_str());
+    }
 }
 
 bool Switcher::setOutput(const json& j) {
@@ -280,6 +349,11 @@ void Switcher::mixLoop(int m) {
       if (Clock::now() > next + interval * 4) next = Clock::now();
     }
     if (!mx.run) break;
+    std::shared_ptr<StreamOut> strm;
+    {
+      std::lock_guard<std::mutex> l(mx.sm);
+      strm = mx.stream;
+    }
     auto now = Clock::now();
     float dt = std::min(0.1f, std::chrono::duration<float>(now - last).count());
     last = now;
@@ -446,10 +520,12 @@ void Switcher::mixLoop(int m) {
       mx.grDb = 20.f * std::log10(std::max(minG, 1e-4f));
       if (mx.sender) mx.sender->sendAudio(L.data(), R.data(), n);
       mx.audio->push(L.data(), R.data(), n);
+      if (strm) strm->pushAudio(L.data(), R.data(), n);
     }
 
     FramePtr done = std::move(out);
     if (mx.sender) mx.sender->send(done);
+    if (strm) strm->pushVideo(done);
     {
       std::lock_guard<std::mutex> l(mx.om);
       mx.out = std::move(done);
@@ -606,13 +682,156 @@ bool Switcher::setInput(int slot, const json& j) {
     }
   if (j.contains("source")) {
     s.source = j["source"].get<std::string>();
+    if (!s.source.empty()) {  // an NDI source replaces an RTMP input
+      std::unique_ptr<StreamIn> old;
+      {
+        std::lock_guard<std::mutex> l(rtmpMu_);
+        old = std::move(s.rtmpIn);
+        s.rtmpWanted = false;
+      }
+      old.reset();  // joins its threads: done outside the lock so the web page's state polling is not held up
+    }
     s.rx.connect(s.source);
   }
   save();
   return true;
 }
 
+bool Switcher::setStreamOut(int m, const json& j, std::string& err) {
+  err.clear();
+  if (!validMix(m)) {
+    err = "No such mix.";
+    return false;
+  }
+  Mix& mx = mixes_[m - 1];
+  StreamSettings s;
+  {
+    std::lock_guard<std::mutex> l(mx.sm);
+    s = streamSettingsFrom(j, mx.streamCfg);
+    mx.streamCfg = s;
+  }
+  save();
+  std::string action = jstr(j, "action", "");
+  std::shared_ptr<StreamOut> cur;
+  {
+    std::lock_guard<std::mutex> l(mx.sm);
+    cur = mx.stream;
+  }
+  if (action == "toggle") {
+    const std::string st = cur ? cur->status().state : "idle";
+    action = (st == "starting" || st == "live") ? "stop" : "start";
+  }
+  if (action == "stop") {
+    {
+      std::lock_guard<std::mutex> l(mx.sm);
+      mx.stream.reset();
+      mx.streamErr.clear();
+    }
+    if (cur) cur->stop();
+    return true;
+  }
+  if (action != "start") return true;  // settings only
+
+  Format f;
+  {
+    std::lock_guard<std::mutex> l(fmtMu_);
+    f = cfg_.fmt[m - 1];
+  }
+  if (cur) {  // restart: the old stream must be gone before the new one connects to the same address
+    {
+      std::lock_guard<std::mutex> l(mx.sm);
+      mx.stream.reset();
+    }
+    cur->stop();
+  }
+  auto ns = std::make_shared<StreamOut>(ffmpeg_);
+  std::string why;
+  if (!ns->start(s, f, why)) {
+    std::lock_guard<std::mutex> l(mx.sm);
+    mx.streamErr = why;
+    err = why;
+    return false;
+  }
+  std::lock_guard<std::mutex> l(mx.sm);
+  mx.streamErr.clear();
+  mx.stream = std::move(ns);
+  return true;
+}
+
+bool Switcher::setRtmpIn(int slot, const json& j, std::string& err) {
+  err.clear();
+  if (slot < 1 || slot > kSlots) {
+    err = "No such input.";
+    return false;
+  }
+  Slot& s = slots_[slot - 1];
+  const std::string action = jstr(j, "action", "");
+  StreamInSettings cfg;
+  std::unique_ptr<StreamIn> old;
+  {
+    std::lock_guard<std::mutex> l(rtmpMu_);
+    s.rtmpCfg = rtmpSettingsFrom(j, s.rtmpCfg);
+    cfg = s.rtmpCfg;
+    if (action == "start" || action == "stop") old = std::move(s.rtmpIn);
+    if (action == "stop") s.rtmpWanted = false;
+  }
+  old.reset();  // stopping joins its threads, so it is done outside the lock; it must be gone before a new one listens
+  bool ok = true;
+  if (action == "start") {
+    s.source.clear();  // the slot now takes its picture from RTMP, not NDI
+    s.rx.connect("");
+    Slot* sp = &s;
+    auto in = std::make_unique<StreamIn>(
+        ffmpeg_, [sp](FramePtr f) { sp->rx.feedVideo(std::move(f)); },
+        [sp](const float* l, const float* r, int n) { sp->rx.audio().write(l, r, n, kAudioRate); });
+    ok = in->start(cfg, err);
+    std::lock_guard<std::mutex> l(rtmpMu_);
+    if (ok) s.rtmpIn = std::move(in);
+    s.rtmpWanted = ok;
+  }
+  save();
+  return ok;
+}
+
 // ------------------------------------------------------------------ state
+json Switcher::streamJson(Mix& mx) {
+  StreamSettings s;
+  std::shared_ptr<StreamOut> st;
+  std::string e;
+  {
+    std::lock_guard<std::mutex> l(mx.sm);
+    s = mx.streamCfg;
+    st = mx.stream;
+    e = mx.streamErr;
+  }
+  const StreamStatus ss = st ? st->status() : StreamStatus();
+  json j = streamSettingsJson(s, false);
+  j["hasKey"] = !trimStr(s.key).empty();
+  j["state"] = ss.state;
+  j["error"] = ss.error.empty() ? e : ss.error;
+  j["kbps"] = ss.kbps;
+  return j;
+}
+
+json Switcher::rtmpJson(Slot& s) {
+  StreamInSettings c;
+  StreamStatus ss;
+  bool active = false;
+  {
+    std::lock_guard<std::mutex> l(rtmpMu_);
+    c = s.rtmpCfg;
+    if (s.rtmpIn) {
+      active = true;
+      ss = s.rtmpIn->status();
+    }
+  }
+  json j = rtmpSettingsJson(c);
+  j["active"] = active;
+  j["state"] = active ? ss.state : "idle";
+  j["error"] = ss.error;
+  return j;
+}
+
 json Switcher::state() {
   SwitcherConfig c;
   std::string outErr;
@@ -653,9 +872,10 @@ json Switcher::state() {
            {"chan", kChanNames[slots_[i].chan.load()]}, {"delayMs", slots_[i].delayMs.load()},
            {"route", route}, {"underruns", st.under}, {"overruns", st.over},
            {"connected", slots_[i].rx.connected()}, {"alpha", f ? f->alpha : false},
-           {"w", f ? f->w : 0}, {"h", f ? f->h : 0}});
+           {"w", f ? f->w : 0}, {"h", f ? f->h : 0}, {"rtmp", rtmpJson(slots_[i])}});
     }
   }
+  j["ffmpeg"] = {{"found", !ffmpeg_.empty()}, {"path", ffmpeg_}};
   j["mixes"] = json::array();
   for (int m = 0; m < kMixes; m++) {
     Mix& mx = mixes_[m];
@@ -669,7 +889,7 @@ json Switcher::state() {
          {"ftb", mx.ftbOn}, {"lt", mx.ltOn},
          {"dsk", {{"input", mx.dskInput}, {"on", mx.dskOn}}},
          {"volume", mx.volume}, {"mute", mx.mute}, {"delayMs", mx.delayMs},
-         {"cardUnderruns", mx.audio->underruns.load()}});
+         {"cardUnderruns", mx.audio->underruns.load()}, {"stream", streamJson(mx)}});
   }
   j["lt"] = lt_.get();
   return j;
@@ -760,12 +980,14 @@ void Switcher::save() {
     j["slots"].push_back({{"label", s.label}, {"source", s.source}, {"fit", kFitNames[s.fit.load()]}, {"blur", s.blur.load()},
                           {"gain", s.gain.load()}, {"pan", s.pan.load()}, {"mute", s.mute.load()},
                           {"chan", kChanNames[s.chan.load()]}, {"delayMs", s.delayMs.load()},
-                          {"route", json::array({kRouteNames[s.route[0].load()], kRouteNames[s.route[1].load()]})}});
+                          {"route", json::array({kRouteNames[s.route[0].load()], kRouteNames[s.route[1].load()]})},
+                          {"rtmp", rtmpSettingsJson(s.rtmpCfg)}, {"rtmpActive", s.rtmpWanted}});
   j["mixes"] = json::array();
   for (auto& m : mixes_) {
     std::lock_guard<std::mutex> ml(m.m);
+    std::lock_guard<std::mutex> sl(m.sm);
     j["mixes"].push_back({{"type", m.type == 0 ? "mix" : "wipe"}, {"durationMs", m.durMs}, {"volume", m.volume},
-                          {"delayMs", m.delayMs}});
+                          {"delayMs", m.delayMs}, {"stream", streamSettingsJson(m.streamCfg, true)}});
   }
   j["lt"] = lt_.get();
   j["audioLatencyMs"] = audioLatencyMs_.load();
@@ -794,6 +1016,9 @@ void Switcher::load() {
         slots_[i].chan = chanFromName(j["slots"][i].value("chan", "auto"));
         slots_[i].rx.setChanMode(slots_[i].chan.load());
         slots_[i].delayMs = j["slots"][i].value("delayMs", 0);
+        if (j["slots"][i].contains("rtmp") && j["slots"][i]["rtmp"].is_object())
+          slots_[i].rtmpCfg = rtmpSettingsFrom(j["slots"][i]["rtmp"], slots_[i].rtmpCfg);
+        slots_[i].rtmpWanted = j["slots"][i].value("rtmpActive", false);
         if (j["slots"][i].contains("route"))
           for (int m = 0; m < kMixes && m < (int)j["slots"][i]["route"].size(); m++)
             slots_[i].route[m] = routeFromName(j["slots"][i]["route"][m].get<std::string>());
@@ -804,6 +1029,8 @@ void Switcher::load() {
         mixes_[i].durMs = j["mixes"][i].value("durationMs", 1000);
         mixes_[i].volume = j["mixes"][i].value("volume", 1.0f);
         mixes_[i].delayMs = j["mixes"][i].value("delayMs", 0);
+        if (j["mixes"][i].contains("stream") && j["mixes"][i]["stream"].is_object())  // never started by itself
+          mixes_[i].streamCfg = streamSettingsFrom(j["mixes"][i]["stream"], mixes_[i].streamCfg);
       }
     if (j.contains("output") && j["output"].is_object()) {  // command-line values win over saved ones
       const json& o = j["output"];

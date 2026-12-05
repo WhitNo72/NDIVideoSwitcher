@@ -27,7 +27,7 @@ const WHITE = combineRgb(255, 255, 255)
 const BLACK = combineRgb(0, 0, 0)
 const GREY = combineRgb(37, 44, 54)
 
-const FEEDBACK_IDS = ['program', 'preview', 'transition_active', 'ftb', 'lt', 'dsk', 'mute', 'in_mute', 'route_is', 'input_connected']
+const FEEDBACK_IDS = ['program', 'preview', 'transition_active', 'ftb', 'lt', 'dsk', 'mute', 'in_mute', 'route_is', 'input_connected', 'stream_live', 'rtmp_in_live']
 
 // Option fields. Dropdowns that pick a keyword (toggle/on/off, route mode, ...) opt out of expression mode.
 const mixOpt = () => ({ type: 'dropdown', id: 'mix', label: 'Mix', default: 1, choices: mixChoices })
@@ -139,8 +139,15 @@ export default class SwitcherInstance extends InstanceBase {
 			v[`mix${m.id}_preview`] = name(m.preview)
 			v[`mix${m.id}_transition`] = m.transition.type
 			v[`mix${m.id}_duration`] = m.transition.durationMs
+			const st = m.stream
+			v[`mix${m.id}_stream`] = st ? (st.state === 'live' ? 'LIVE' : st.state === 'starting' ? 'Connecting' : st.state === 'error' ? 'Error' : 'Off') : 'Off'
+			v[`mix${m.id}_stream_kbps`] = st && st.state === 'live' ? Math.round(st.kbps) : 0
 		}
-		for (const i of s.inputs) v[`input${i.slot}_label`] = i.label
+		for (const i of s.inputs) {
+			v[`input${i.slot}_label`] = i.label
+			const r = i.rtmp
+			v[`input${i.slot}_rtmp`] = r && r.active ? (r.state === 'live' ? 'LIVE' : 'Waiting') : 'Off'
+		}
 		this.setVariableValues(v)
 		this.checkFeedbacks(...FEEDBACK_IDS)
 	}
@@ -190,6 +197,23 @@ export default class SwitcherInstance extends InstanceBase {
 				],
 				callback: async (a) =>
 					this.call(`mix/${num(a.options.mix)}/transition`, { type: a.options.type, durationMs: num(a.options.dur) }),
+			},
+			stream_out: {
+				name: 'Stream a mix out (RTMP / SRT)',
+				options: [mixOpt(), stateOpt()],
+				callback: async (a) =>
+					this.call(`mix/${num(a.options.mix)}/stream`, {
+						action: a.options.state === 'toggle' ? 'toggle' : a.options.state === 'on' ? 'start' : 'stop',
+					}),
+			},
+			stream_in: {
+				name: 'RTMP / SRT input start / stop',
+				options: [inputOpt(sourceChoices), stateOpt()],
+				callback: async (a) => {
+					const i = num(a.options.input)
+					const on = a.options.state === 'toggle' ? !this.state?.inputs?.[i - 1]?.rtmp?.active : a.options.state === 'on'
+					return this.call(`input/${i}/rtmp`, { action: on ? 'start' : 'stop' })
+				},
 			},
 			ftb: {
 				name: 'Fade to black',
@@ -369,6 +393,20 @@ export default class SwitcherInstance extends InstanceBase {
 				options: [mixOpt(), inputOpt()],
 				callback: (f) => this.mix(f.options.mix)?.preview === num(f.options.input),
 			},
+			stream_live: {
+				type: 'boolean',
+				name: 'Mix is streaming',
+				defaultStyle: { bgcolor: RED, color: WHITE },
+				options: [mixOpt()],
+				callback: (f) => ['starting', 'live'].includes(this.mix(f.options.mix)?.stream?.state),
+			},
+			rtmp_in_live: {
+				type: 'boolean',
+				name: 'RTMP input is receiving',
+				defaultStyle: { bgcolor: combineRgb(0, 80, 40), color: WHITE },
+				options: [inputOpt(sourceChoices)],
+				callback: (f) => this.state?.inputs?.[num(f.options.input) - 1]?.rtmp?.state === 'live',
+			},
 			transition_active: {
 				type: 'boolean',
 				name: 'Transition running',
@@ -435,8 +473,13 @@ export default class SwitcherInstance extends InstanceBase {
 			defs[`mix${m}_preview`] = { name: `Mix ${m} preview source` }
 			defs[`mix${m}_transition`] = { name: `Mix ${m} transition type` }
 			defs[`mix${m}_duration`] = { name: `Mix ${m} transition duration (ms)` }
+			defs[`mix${m}_stream`] = { name: `Mix ${m} stream state (LIVE / Connecting / Error / Off)` }
+			defs[`mix${m}_stream_kbps`] = { name: `Mix ${m} stream bitrate (kbit/s)` }
 		}
-		for (const i of INPUTS) defs[`input${i}_label`] = { name: `Input ${i} label` }
+		for (const i of INPUTS) {
+			defs[`input${i}_label`] = { name: `Input ${i} label` }
+			defs[`input${i}_rtmp`] = { name: `Input ${i} RTMP state (LIVE / Waiting / Off)` }
+		}
 		this.setVariableDefinitions(defs)
 	}
 
@@ -517,6 +560,25 @@ export default class SwitcherInstance extends InstanceBase {
 			id: 'input-audio',
 			name: 'Input audio',
 			definitions: [{ id: 'input-audio-mute', type: 'simple', name: 'Mute', presets: inMute }],
+		})
+
+		const strm = []
+		for (const m of MIXES) {
+			presets[`stream_${m}`] = btn(`Stream mix ${m}`, `STREAM\\nMIX ${m}\\n$(${this.label}:mix${m}_stream)`, 'stream_out', { mix: m, state: 'toggle' }, [
+				{ feedbackId: 'stream_live', options: { mix: m }, style: { bgcolor: RED, color: WHITE } },
+			])
+			strm.push(`stream_${m}`)
+		}
+		for (const i of INPUTS) {
+			presets[`rtmpin_${i}`] = btn(`RTMP input ${i}`, `RTMP IN\\n${label(i)}\\n$(${this.label}:input${i}_rtmp)`, 'stream_in', { input: i, state: 'toggle' }, [
+				{ feedbackId: 'rtmp_in_live', options: { input: i }, style: { bgcolor: combineRgb(0, 80, 40), color: WHITE } },
+			])
+			strm.push(`rtmpin_${i}`)
+		}
+		sections.push({
+			id: 'streaming',
+			name: 'Streaming',
+			definitions: [{ id: 'streaming-ctl', type: 'simple', name: 'RTMP / SRT out and in', presets: strm }],
 		})
 
 		this.setPresetDefinitions(sections, presets)

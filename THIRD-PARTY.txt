@@ -8,6 +8,9 @@ under the licence that comes with the NDI SDK.
 Blackmagic Design DeckLink output uses the Blackmagic Desktop Video driver, which is installed separately
 by the user. DeckLink is a trademark of Blackmagic Design Pty. Ltd. https://www.blackmagicdesign.com
 
+RTMP / SRT streaming runs ffmpeg (https://ffmpeg.org) as a separate program. It is not included in this package;
+the user downloads it and accepts its licence (the common Windows builds are GPL).
+
 Libraries compiled into switcher.exe:
 
   cpp-httplib (Yuji Hirose) ........... MIT licence      https://github.com/yhirose/cpp-httplib
