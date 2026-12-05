@@ -16,6 +16,7 @@ struct StreamInSettings {
   int width = 1920, height = 1080;  // decoded picture size (the picture is scaled to fit, with black bars)
   int fps = 30;
   bool audio = true;              // false for a source that has no sound track
+  std::string bindIp;             // listen: address to listen on ("" = every adapter); not saved
 };
 
 // "" if usable, otherwise a sentence for the user.
@@ -41,7 +42,7 @@ inline std::string validateStreamIn(const StreamInSettings& s) {
 
 // The address ffmpeg opens as its input.
 inline std::string streamInAddress(const StreamInSettings& s) {
-  if (s.mode == "listen") return "rtmp://0.0.0.0:" + std::to_string(s.port) + "/" + trimStr(s.path);
+  if (s.mode == "listen") return "rtmp://" + (s.bindIp.empty() ? std::string("0.0.0.0") : s.bindIp) + ":" + std::to_string(s.port) + "/" + trimStr(s.path);
   return trimStr(s.url);
 }
 

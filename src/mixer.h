@@ -32,7 +32,9 @@ struct SwitcherConfig {
   std::array<int, kMixes> decklink{0, 1};  // DeckLink device index per mix, -1 = off
   std::array<bool, kMixes> ndi{true, true};  // publish the mix as an NDI source
   std::string ffmpegPath;  // empty = ffmpeg.exe next to the program, else on the PATH
-  int cardPreroll = 3;  // frames queued on the card; each one adds a frame of output delay (2 = lowest, 4 = safest)
+  int cardPreroll = 3;
+  std::string netIp;     // IPv4 address of the network adapter NDI was limited to at start-up; "" = all adapters
+  std::string netError;  // why the chosen adapter could not be used at start-up  // frames queued on the card; each one adds a frame of output delay (2 = lowest, 4 = safest)
   bool fmtFromCli = false, ndiFromCli = false, cardFromCli = false;  // command-line values override saved settings
 };
 
@@ -66,6 +68,11 @@ class Switcher {
   void setLtContent(const nlohmann::json& j);
   // {"extraIps": "192.168.1.50, 192.168.1.51", "groups": "public"}: where to look for NDI sources
   void setDiscovery(const nlohmann::json& j);
+  // {"adapter":"<id>"|"", "adapterName", "restrict":bool}: the network adapter NDI uses (takes effect at the next
+  // start) and whether web control and listening stream inputs are accepted only on it (web control: at once).
+  void setNetwork(const nlohmann::json& j);
+  // False when web control is limited to the chosen adapter and the request came in on another one.
+  bool webAllowed(const std::string& localAddr);
   bool setInput(int slot, const nlohmann::json& j);  // {label, source, fit, blur, gain, ...}
   std::vector<std::string> graphics() { return lt_.graphics(); }
   bool saveGraphic(const std::string& name, const std::string& data) { return lt_.saveGraphic(name, data); }
@@ -213,7 +220,11 @@ class Switcher {
   std::string outputError_;
   std::unique_ptr<NdiFinder> finder_;
   std::mutex finderMu_;  // guards finder_, extraIps_, ndiGroups_
-  std::string extraIps_, ndiGroups_;  // how NDI sources are looked for
+  std::string extraIps_, ndiGroups_;
+  std::mutex netMu_;  // guards netId_, netName_, netRestrict_
+  std::string netId_, netName_;
+  bool netRestrict_ = false;
+  nlohmann::json networkJson();  // how NDI sources are looked for
   std::array<std::unique_ptr<DeckLinkOutput>, kMixes> card_;
   std::atomic<bool> running_{false};
   std::mutex cfgMu_;

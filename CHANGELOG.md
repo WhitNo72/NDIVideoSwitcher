@@ -2,6 +2,17 @@
 
 All notable changes to Mini Switcher are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [semantic versioning](https://semver.org/).
 
+## [2.0.1] - 2026-12-05
+
+### Added
+
+- **Network adapter selection** (Inputs → Network adapter):
+  - NDI can be limited to one network adapter, chosen from a list of connected adapters. It is applied through NDI's own settings file, keeping the PC's NDI Access Manager settings.
+  - The adapter is stored by its Windows id, so it survives an address change. If it is missing at startup, NDI falls back to every adapter, with a warning.
+  - **Only on this adapter**: web control (web page, REST API, Companion) and listening RTMP / SRT stream inputs can be limited to the chosen adapter. Requests from the PC itself are always accepted.
+  - A **Restart now** button restarts the program with the same command line, to apply an adapter change.
+  - API: `POST /api/network`, `POST /api/restart`; `network` in `GET /api/state`.
+
 ## [2.0.0] - 2026-12-05
 
 ### Added
@@ -64,5 +75,6 @@ First release.
 - Multiview, web interface, REST API and a Bitfocus Companion module.
 - Windows installer built with `package.ps1`.
 
+[2.0.1]: ../../compare/V2.0.0...V2.0.1
 [2.0.0]: ../../compare/V1.0.0...V2.0.0
 [1.0.0]: ../../releases/tag/V1.0.0

@@ -14,6 +14,7 @@
 #include <shlobj.h>
 #include <knownfolders.h>
 
+#include "netif.h"
 #include "winperf.h"
 
 namespace fs = std::filesystem;
@@ -809,6 +810,47 @@ json Switcher::meters() {
   return j;
 }
 
+void Switcher::setNetwork(const json& j) {
+  {
+    std::lock_guard<std::mutex> l(netMu_);
+    if (j.contains("adapter") && j["adapter"].is_string()) {
+      netId_ = j["adapter"].get<std::string>();
+      netName_.clear();
+      for (auto& a : netAdapters())
+        if (a.id == netId_) netName_ = a.name;
+      if (netName_.empty()) netId_.clear();  // unknown adapter: back to all of them
+    }
+    if (j.contains("restrict") && j["restrict"].is_boolean()) netRestrict_ = j["restrict"].get<bool>();
+  }
+  save();
+}
+
+bool Switcher::webAllowed(const std::string& localAddr) {
+  std::lock_guard<std::mutex> l(netMu_);
+  if (!netRestrict_ || cfg_.netIp.empty()) return true;
+  return localAddr == cfg_.netIp || localAddr == "::ffff:" + cfg_.netIp || isLoopback(localAddr);
+}
+
+json Switcher::networkJson() {
+  std::string id, name;
+  bool restrict;
+  {
+    std::lock_guard<std::mutex> l(netMu_);
+    id = netId_;
+    name = netName_;
+    restrict = netRestrict_;
+  }
+  json list = json::array();
+  for (auto& a : netAdapters())
+    list.push_back({{"id", a.id}, {"name", a.name}, {"description", a.description}, {"ips", a.ips}, {"up", a.up}});
+  const std::string want = adapterIp(id, name);
+  // A restart is due when NDI is not on the adapter that is now chosen (or is limited while "all" is chosen).
+  const bool restart = id.empty() ? !cfg_.netIp.empty() : (want.empty() ? false : want != cfg_.netIp);
+  return {{"adapters", list}, {"adapter", id}, {"adapterName", name}, {"restrict", restrict},
+          {"activeIp", cfg_.netIp}, {"chosenIp", want}, {"restartNeeded", restart},
+          {"error", cfg_.netError}};
+}
+
 void Switcher::setDiscovery(const json& j) {
   auto clean = [](const std::string& in) {  // a list of addresses or group names: no quotes or line breaks
     std::string o;
@@ -1095,6 +1137,10 @@ bool Switcher::setRtmpIn(int slot, const json& j, std::string& err) {
     auto in = std::make_unique<StreamIn>(
         ffmpeg_, [sp](FramePtr f) { sp->rx.feedVideo(std::move(f)); },
         [sp](const float* l, const float* r, int n) { sp->rx.audio().write(l, r, n, kAudioRate); });
+    {
+      std::lock_guard<std::mutex> nl(netMu_);
+      cfg.bindIp = netRestrict_ ? cfg_.netIp : std::string();  // cfg_.netIp is fixed at start-up
+    }
     ok = in->start(cfg, err);
     std::lock_guard<std::mutex> l(rtmpMu_);
     if (ok) s.rtmpIn = std::move(in);
@@ -1351,6 +1397,7 @@ json Switcher::state() {
   }
   j["sources"] = src;
   j["discovery"] = {{"extraIps", extraIps}, {"groups", groups}, {"count", (int)src.size()}};
+  j["network"] = networkJson();
   j["inputs"] = json::array();
   for (int i = 0; i < kSlots; i++) {
     FramePtr f = slots_[i].rx.latest();
@@ -1538,6 +1585,10 @@ void Switcher::save() {
     std::lock_guard<std::mutex> fl(finderMu_);
     j["discovery"] = {{"extraIps", extraIps_}, {"groups", ndiGroups_}};
   }
+  {
+    std::lock_guard<std::mutex> nl(netMu_);
+    j["network"] = {{"adapter", netId_}, {"adapterName", netName_}, {"restrict", netRestrict_}};
+  }
   std::ofstream(cfg_.configPath) << j.dump(2);
 }
 
@@ -1660,6 +1711,11 @@ void Switcher::load() {
     if (j.contains("discovery") && j["discovery"].is_object()) {
       extraIps_ = j["discovery"].value("extraIps", "");
       ndiGroups_ = j["discovery"].value("groups", "");
+    }
+    if (j.contains("network") && j["network"].is_object()) {
+      netId_ = j["network"].value("adapter", std::string());
+      netName_ = j["network"].value("adapterName", std::string());
+      netRestrict_ = j["network"].value("restrict", false);
     }
     if (j.contains("lt")) lt_.set(j["lt"]);
     audioLatencyMs_ = std::clamp(j.value("audioLatencyMs", 60), 20, 500);

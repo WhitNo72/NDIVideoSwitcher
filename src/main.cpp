@@ -4,6 +4,7 @@
 #include <timeapi.h>
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <csignal>
 #include <cstdio>
@@ -11,13 +12,43 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <thread>
 
 #include "mixer.h"
+#include "netif.h"
 #include "winperf.h"
 
 using json = nlohmann::json;
+namespace fs = std::filesystem;
 
 static httplib::Server* g_server = nullptr;
+static std::atomic<bool> g_restart{false};  // set by POST /api/restart: start a fresh copy once this one has shut down
+
+// The network adapter chosen in the saved settings, if any: {"network":{"adapter","adapterName"}}.
+static void savedAdapter(const std::string& configPath, std::string& id, std::string& name) {
+  std::ifstream in(fs::u8path(configPath));
+  if (!in) return;
+  json j = json::parse(in, nullptr, false);
+  if (!j.is_object() || !j.contains("network") || !j["network"].is_object()) return;
+  id = j["network"].value("adapter", std::string());
+  name = j["network"].value("adapterName", std::string());
+}
+
+// Starts this program again with the same command line, from the folder it was first started in.
+static void relaunch(const fs::path& startDir) {
+  wchar_t exe[MAX_PATH];
+  GetModuleFileNameW(nullptr, exe, MAX_PATH);
+  std::wstring cmd = GetCommandLineW();  // CreateProcess may write to it
+  STARTUPINFOW si{};
+  si.cb = sizeof si;
+  PROCESS_INFORMATION pi{};
+  if (CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, startDir.c_str(), &si, &pi)) {
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+  } else {
+    std::fprintf(stderr, "restart failed (error %lu): start the program again by hand\n", GetLastError());
+  }
+}
 static void onSignal(int) {
   if (g_server) g_server->stop();
 }
@@ -48,7 +79,6 @@ static void setFps(Format& f, double v) {
   else { f.fpsN = (int)std::lround(v); f.fpsD = 1; }
 }
 
-namespace fs = std::filesystem;
 
 // Folder that switcher.exe is in.
 static fs::path exeDir() {
@@ -80,6 +110,7 @@ static fs::path dataDir(const fs::path& exe) {
 int main(int argc, char** argv) {
   SwitcherConfig cfg;
   for (auto& f : cfg.fmt) setFps(f, 29.97);
+  const fs::path startDir = fs::current_path();
   int port = 8080;
   std::string web;  // empty: the "web" folder next to switcher.exe
   std::string dataOverride;
@@ -130,6 +161,25 @@ int main(int argc, char** argv) {
       std::fprintf(stderr, "Warning: %s has no index.html, so the web UI will not load (see --web).\n", web.c_str());
   }
 
+  // The network adapter for NDI has to be set before NDI starts, through its settings file.
+  {
+    std::string id, name;
+    savedAdapter(cfg.configPath, id, name);
+    if (!id.empty() || !name.empty()) {
+      const std::string ip = adapterIp(id, name);
+      std::string err;
+      if (ip.empty()) {
+        cfg.netError = "The network adapter \"" + name + "\" was not found or is not connected, so NDI is using every adapter.";
+      } else if (!pointNdiAt(ip, (fs::current_path() / "ndi").u8string(), err)) {
+        cfg.netError = "NDI could not be limited to " + name + ": " + err + ".";
+      } else {
+        cfg.netIp = ip;
+        std::printf("Network adapter: %s (%s)\n", name.c_str(), ip.c_str());
+      }
+      if (!cfg.netError.empty()) std::fprintf(stderr, "%s\n", cfg.netError.c_str());
+    }
+  }
+
   if (!NDIlib_initialize()) {
     std::fprintf(stderr, "NDI could not be initialised (unsupported CPU or missing runtime)\n");
     return 1;
@@ -173,6 +223,14 @@ int main(int argc, char** argv) {
         if (v.is_string()) return v.get<std::string>() == "toggle" ? -1 : -2;
         return v.get<bool>() ? 1 : 0;
       };
+
+      // Web control can be limited to the chosen network adapter (requests from this PC are always accepted).
+      svr.set_pre_routing_handler([&](const httplib::Request& req, httplib::Response& res) {
+        if (sw.webAllowed(req.local_addr)) return httplib::Server::HandlerResponse::Unhandled;
+        res.status = 403;
+        res.set_content("Web control is limited to another network adapter.", "text/plain");
+        return httplib::Server::HandlerResponse::Handled;
+      });
 
       svr.Get("/api/state", [&](const httplib::Request&, httplib::Response& res) { reply(res, true); });
 
@@ -306,6 +364,22 @@ int main(int argc, char** argv) {
         reply(res, true);
       });
 
+      // POST /api/network  {"adapter":"<id from state.network.adapters>"|"" (all),"restrict":true|false}
+      svr.Post("/api/network", [&](const httplib::Request& req, httplib::Response& res) {
+        sw.setNetwork(body(req));
+        reply(res, true);
+      });
+
+      // POST /api/restart: closes everything and starts the program again (to apply a network adapter change)
+      svr.Post("/api/restart", [&](const httplib::Request&, httplib::Response& res) {
+        res.set_content("{\"restarting\":true}", "application/json");
+        g_restart = true;
+        std::thread([&svr] {
+          std::this_thread::sleep_for(std::chrono::milliseconds(300));  // let the reply go out first
+          svr.stop();
+        }).detach();
+      });
+
       svr.set_mount_point("/", web);
       std::printf("Mini switcher running: http://localhost:%d  (NDI: %s MIX 1 / MIX 2)\n", port,
                   cfg.ndiPrefix.c_str());
@@ -316,5 +390,6 @@ int main(int argc, char** argv) {
 
   timeEndPeriod(1);
   NDIlib_destroy();
+  if (g_restart) relaunch(startDir);
   return rc;
 }
