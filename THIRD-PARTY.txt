@@ -18,6 +18,9 @@ Libraries compiled into switcher.exe:
   stb_truetype, stb_image,
   stb_image_write (Sean Barrett) ...... public domain / MIT   https://github.com/nothings/stb
 
+Spout2 SDK (Lynn Jarvis and contributors), optional, compiled in only with SPOUT_SDK_DIR ... BSD 2-clause
+  https://github.com/leadedge/Spout2
+
 The Bitfocus Companion module in companion-module-minis-switcher uses the @companion-module/base library
 (MIT licence) from https://github.com/bitfocus/companion-module-base. Bitfocus and Companion are trademarks
 of Bitfocus AS.

@@ -203,6 +203,16 @@ int main(int argc, char** argv) {
         res.set_content(s.dump(), "application/json");
       });
 
+      // POST /api/input/{1..8}/spout  {"action":"start|stop","name","alpha","flip"}
+      svr.Post(R"(/api/input/(\d+)/spout)", [&](const httplib::Request& req, httplib::Response& res) {
+        std::string err;
+        const bool ok = sw.setSpoutIn(std::stoi(req.matches[1]), body(req), err);
+        json s = sw.state();
+        if (!err.empty()) s["error"] = err;
+        res.status = ok ? 200 : 400;
+        res.set_content(s.dump(), "application/json");
+      });
+
       // POST /api/mix/{1|2}/{preview|program|cut|auto|transition|ftb|lt|dsk|audio}
       svr.Post(R"(/api/mix/(\d+)/(\w+))", [&](const httplib::Request& req, httplib::Response& res) {
         json b = body(req);

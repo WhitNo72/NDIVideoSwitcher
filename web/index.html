@@ -153,6 +153,12 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
       <div class="sub"><b>Listen</b> waits for an encoder (OBS, a phone, a camera) to publish to this PC: point it at the address shown, for example <code>rtmp://this-pc:1935/live/cam1</code>. <b>Pull</b> connects to a server and plays a stream from it. Starting a stream input takes over the slot from NDI; choosing an NDI source for the slot again stops it. The picture is fitted into the size you choose with black bars, so choose the same shape as the source. Sound that arrives later than the picture can be matched with the delay on the Audio tab. Anyone who can reach the port can publish into a listening input: use a hard-to-guess path.</div>
       <div id="sin"></div>
     </div>
+    <div class="panel" style="margin-top:14px">
+      <h2>Spout in (Windows)</h2>
+      <div class="sub">Takes the picture from another program on this PC that shares it with Spout (Resolume, TouchDesigner, the OBS Spout plugin, Unity, Unreal and others). Spout has no sound. Starting a Spout input takes over the slot from NDI or a stream; choosing an NDI source again stops it. Tick <b>alpha</b> only if the sender's transparency is meant to be used (for keying); otherwise the picture is opaque. <b>Flip</b> turns the picture upside down, for senders that write it that way up. The sender and this program must run on the same graphics card.</div>
+      <div id="spwarn" class="sub" style="color:#ff9f43"></div>
+      <div id="spin"></div>
+    </div>
   </section>
 </main>
 <script>
@@ -456,6 +462,20 @@ function buildStream(){
     <button class="btn sm auto" id="si${i}go">Start</button>
     <span id="si${i}st" class="sub" style="margin:0"></span></div>`;
   $('#sin').innerHTML=r;
+  let q='';
+  for(let i=1;i<=8;i++) q+=`<div class="row" style="border-top:1px solid var(--line);padding-top:10px;align-items:center">
+    <b style="min-width:62px">Input ${i}</b>
+    <input type="text" id="sp${i}name" list="spsenders" style="width:200px" placeholder="Sender name" maxlength="200">
+    <label class="sub" style="margin:0"><input type="checkbox" id="sp${i}alpha"> alpha</label>
+    <label class="sub" style="margin:0"><input type="checkbox" id="sp${i}flip"> flip</label>
+    <button class="btn sm auto" id="sp${i}go">Start</button>
+    <span id="sp${i}st" class="sub" style="margin:0"></span></div>`;
+  $('#spin').innerHTML=q+'<datalist id="spsenders"></datalist>';
+  for(let i=1;i<=8;i++)
+    $(`#sp${i}go`).onclick=async()=>{
+      const live=S.inputs[i-1].spout.active;
+      const b={action:live?'stop':'start',name:$(`#sp${i}name`).value.trim(),alpha:$(`#sp${i}alpha`).checked,flip:$(`#sp${i}flip`).checked};
+      const r=await api(`input/${i}/spout`,b);strKey.sp[i]='';strMsg.sp[i]=(r.error&&!live)?r.error:'';render(r);};
   for(let i=1;i<=8;i++){
     const show=()=>{const l=$(`#si${i}mode`).value==='listen';$(`#si${i}l`).classList.toggle('hide',!l);$(`#si${i}p`).classList.toggle('hide',l);};
     $(`#si${i}mode`).onchange=show;
@@ -467,7 +487,7 @@ function buildStream(){
     show();
   }
 }
-const strKey={out:{},inp:{}},strMsg={out:{},inp:{}};
+const strKey={out:{},inp:{},sp:{}},strMsg={out:{},inp:{},sp:{}};
 function renderStream(s){
   const warn=s.ffmpeg&&!s.ffmpeg.found?'ffmpeg was not found. Streaming needs ffmpeg.exe: put it in the same folder as the program (download a "release essentials" build from gyan.dev), then restart the program.':'';
   setText($('#ffwarn'),warn);
@@ -496,6 +516,19 @@ function renderStream(s){
     if(r.active&&r.mode==='listen'&&r.state!=='live')t+=' at rtmp://'+location.hostname+':'+r.port+'/'+r.path;
     const em=r.error||strMsg.inp[i]; if(em)t+=(t?' - ':'')+em;
     setText($(`#si${i}st`),t);
+  }
+  const sp=s.spout||{available:false,senders:[]};
+  setText($('#spwarn'),sp.available?'':'This build has no Spout support. Rebuild with -DSPOUT_SDK_DIR=<the Spout2 folder> (see the README).');
+  const dl=$('#spsenders'),sk=JSON.stringify(sp.senders);
+  if(dl.dataset.k!==sk){dl.dataset.k=sk;dl.innerHTML='';for(const n of sp.senders)dl.appendChild(new Option(n,n));}
+  for(const inp of s.inputs){
+    const i=inp.slot,r=inp.spout; if(!r)continue;
+    const k=JSON.stringify([r.name,r.alpha,r.flip]);
+    if(k!==strKey.sp[i]&&!editing){strKey.sp[i]=k;$(`#sp${i}name`).value=r.name;$(`#sp${i}alpha`).checked=r.alpha;$(`#sp${i}flip`).checked=r.flip;}
+    setText($(`#sp${i}go`),r.active?'Stop':'Start');$(`#sp${i}go`).classList.toggle('auto',!r.active);$(`#sp${i}go`).classList.toggle('cut',r.active);
+    let t=r.active?(r.state==='live'?'LIVE':r.state==='error'?'Problem':'Waiting for the sender'):'';
+    const em=r.error||strMsg.sp[i]; if(em)t+=(t?' - ':'')+em;
+    setText($(`#sp${i}st`),t);
   }
 }
 buildStream();

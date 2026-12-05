@@ -18,6 +18,7 @@
 #include "lowerthird.h"
 #include "ndi_io.h"
 #include "stream.h"
+#include "spout_in.h"
 
 struct SwitcherConfig {
   std::array<Format, kMixes> fmt;  // output format of each mix
@@ -77,6 +78,8 @@ class Switcher {
   // RTMP / SRT into an input slot. {"action":"start"|"stop", "mode":"listen"|"pull", "port", "path", "url",
   // "width", "height", "fps", "audio"}.
   bool setRtmpIn(int slot, const nlohmann::json& j, std::string& err);
+  // Spout (Windows GPU texture sharing) into an input slot. {"action":"start"|"stop", "name", "alpha", "flip"}.
+  bool setSpoutIn(int slot, const nlohmann::json& j, std::string& err);
 
  private:
   using Clock = std::chrono::steady_clock;
@@ -94,6 +97,9 @@ class Switcher {
     StreamInSettings rtmpCfg;
     bool rtmpWanted = false;           // was running when the settings were saved: start again at launch
     std::unique_ptr<StreamIn> rtmpIn;  // declared after rx: stops first when the slot is destroyed
+    SpoutSettings spoutCfg;
+    bool spoutWanted = false;
+    std::unique_ptr<SpoutReceiver> spoutIn;  // also after rx
   };
   struct Mix {
     std::mutex m;
@@ -133,6 +139,7 @@ class Switcher {
 
   nlohmann::json streamJson(Mix& mx);
   nlohmann::json rtmpJson(Slot& s);
+  nlohmann::json spoutJson(Slot& s);
   FramePtr inputFrame(int input);
   void mixLoop(int m);
   void signalTick(int m);

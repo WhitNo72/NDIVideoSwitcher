@@ -204,6 +204,13 @@ void Switcher::start() {
       go["action"] = "start";
       if (!setRtmpIn(i + 1, go, e)) std::fprintf(stderr, "[rtmp] input %d did not start: %s\n", i + 1, e.c_str());
     }
+  for (int i = 0; i < kSlots; i++)  // Spout inputs likewise
+    if (slots_[i].spoutWanted) {
+      std::string e;
+      json go = json::object();
+      go["action"] = "start";
+      if (!setSpoutIn(i + 1, go, e)) std::fprintf(stderr, "[spout] input %d did not start: %s\n", i + 1, e.c_str());
+    }
 }
 
 bool Switcher::setOutput(const json& j) {
@@ -684,12 +691,16 @@ bool Switcher::setInput(int slot, const json& j) {
     s.source = j["source"].get<std::string>();
     if (!s.source.empty()) {  // an NDI source replaces an RTMP input
       std::unique_ptr<StreamIn> old;
+      std::unique_ptr<SpoutReceiver> oldSp;
       {
         std::lock_guard<std::mutex> l(rtmpMu_);
         old = std::move(s.rtmpIn);
+        oldSp = std::move(s.spoutIn);
         s.rtmpWanted = false;
+        s.spoutWanted = false;
       }
-      old.reset();  // joins its threads: done outside the lock so the web page's state polling is not held up
+      old.reset();
+      oldSp.reset();  // joins its threads: done outside the lock so the web page's state polling is not held up
     }
     s.rx.connect(s.source);
   }
@@ -768,14 +779,20 @@ bool Switcher::setRtmpIn(int slot, const json& j, std::string& err) {
   const std::string action = jstr(j, "action", "");
   StreamInSettings cfg;
   std::unique_ptr<StreamIn> old;
+  std::unique_ptr<SpoutReceiver> oldSp;
   {
     std::lock_guard<std::mutex> l(rtmpMu_);
     s.rtmpCfg = rtmpSettingsFrom(j, s.rtmpCfg);
     cfg = s.rtmpCfg;
     if (action == "start" || action == "stop") old = std::move(s.rtmpIn);
+    if (action == "start") {
+      oldSp = std::move(s.spoutIn);
+      s.spoutWanted = false;
+    }
     if (action == "stop") s.rtmpWanted = false;
   }
-  old.reset();  // stopping joins its threads, so it is done outside the lock; it must be gone before a new one listens
+  old.reset();
+  oldSp.reset();  // stopping joins its threads, so it is done outside the lock; it must be gone before a new one listens
   bool ok = true;
   if (action == "start") {
     s.source.clear();  // the slot now takes its picture from RTMP, not NDI
@@ -791,6 +808,63 @@ bool Switcher::setRtmpIn(int slot, const json& j, std::string& err) {
   }
   save();
   return ok;
+}
+
+bool Switcher::setSpoutIn(int slot, const json& j, std::string& err) {
+  err.clear();
+  if (slot < 1 || slot > kSlots) {
+    err = "No such input.";
+    return false;
+  }
+  Slot& s = slots_[slot - 1];
+  const std::string action = jstr(j, "action", "");
+  SpoutSettings cfg;
+  std::unique_ptr<SpoutReceiver> old;
+  std::unique_ptr<StreamIn> oldRtmp;
+  {
+    std::lock_guard<std::mutex> l(rtmpMu_);
+    if (j.contains("name") && j["name"].is_string()) s.spoutCfg.name = j["name"].get<std::string>();
+    if (j.contains("alpha") && j["alpha"].is_boolean()) s.spoutCfg.alpha = j["alpha"].get<bool>();
+    if (j.contains("flip") && j["flip"].is_boolean()) s.spoutCfg.flip = j["flip"].get<bool>();
+    cfg = s.spoutCfg;
+    if (action == "start" || action == "stop") old = std::move(s.spoutIn);
+    if (action == "start") {
+      oldRtmp = std::move(s.rtmpIn);
+      s.rtmpWanted = false;
+    }
+    if (action == "stop") s.spoutWanted = false;
+  }
+  old.reset();  // joins the receiver thread: outside the lock
+  oldRtmp.reset();
+  bool ok = true;
+  if (action == "start") {
+    s.source.clear();  // the slot now takes its picture from Spout, not NDI
+    s.rx.connect("");
+    Slot* sp = &s;
+    auto in = std::make_unique<SpoutReceiver>([sp](FramePtr f) { sp->rx.feedVideo(std::move(f)); });
+    ok = in->start(cfg, err);
+    std::lock_guard<std::mutex> l(rtmpMu_);
+    if (ok) s.spoutIn = std::move(in);
+    s.spoutWanted = ok;
+  }
+  save();
+  return ok;
+}
+
+json Switcher::spoutJson(Slot& s) {
+  SpoutSettings c;
+  StreamStatus ss;
+  bool active = false;
+  {
+    std::lock_guard<std::mutex> l(rtmpMu_);
+    c = s.spoutCfg;
+    if (s.spoutIn) {
+      active = true;
+      ss = s.spoutIn->status();
+    }
+  }
+  return json{{"name", c.name}, {"alpha", c.alpha}, {"flip", c.flip}, {"active", active},
+              {"state", active ? ss.state : std::string("idle")}, {"error", ss.error}};
 }
 
 // ------------------------------------------------------------------ state
@@ -872,10 +946,11 @@ json Switcher::state() {
            {"chan", kChanNames[slots_[i].chan.load()]}, {"delayMs", slots_[i].delayMs.load()},
            {"route", route}, {"underruns", st.under}, {"overruns", st.over},
            {"connected", slots_[i].rx.connected()}, {"alpha", f ? f->alpha : false},
-           {"w", f ? f->w : 0}, {"h", f ? f->h : 0}, {"rtmp", rtmpJson(slots_[i])}});
+           {"w", f ? f->w : 0}, {"h", f ? f->h : 0}, {"rtmp", rtmpJson(slots_[i])}, {"spout", spoutJson(slots_[i])}});
     }
   }
   j["ffmpeg"] = {{"found", !ffmpeg_.empty()}, {"path", ffmpeg_}};
+  j["spout"] = {{"available", spoutAvailable()}, {"senders", spoutSenders()}};
   j["mixes"] = json::array();
   for (int m = 0; m < kMixes; m++) {
     Mix& mx = mixes_[m];
@@ -981,7 +1056,9 @@ void Switcher::save() {
                           {"gain", s.gain.load()}, {"pan", s.pan.load()}, {"mute", s.mute.load()},
                           {"chan", kChanNames[s.chan.load()]}, {"delayMs", s.delayMs.load()},
                           {"route", json::array({kRouteNames[s.route[0].load()], kRouteNames[s.route[1].load()]})},
-                          {"rtmp", rtmpSettingsJson(s.rtmpCfg)}, {"rtmpActive", s.rtmpWanted}});
+                          {"rtmp", rtmpSettingsJson(s.rtmpCfg)}, {"rtmpActive", s.rtmpWanted},
+                          {"spout", json{{"name", s.spoutCfg.name}, {"alpha", s.spoutCfg.alpha}, {"flip", s.spoutCfg.flip}}},
+                          {"spoutActive", s.spoutWanted}});
   j["mixes"] = json::array();
   for (auto& m : mixes_) {
     std::lock_guard<std::mutex> ml(m.m);
@@ -1019,6 +1096,13 @@ void Switcher::load() {
         if (j["slots"][i].contains("rtmp") && j["slots"][i]["rtmp"].is_object())
           slots_[i].rtmpCfg = rtmpSettingsFrom(j["slots"][i]["rtmp"], slots_[i].rtmpCfg);
         slots_[i].rtmpWanted = j["slots"][i].value("rtmpActive", false);
+        if (j["slots"][i].contains("spout") && j["slots"][i]["spout"].is_object()) {
+          const json& sp = j["slots"][i]["spout"];
+          slots_[i].spoutCfg.name = sp.value("name", std::string());
+          slots_[i].spoutCfg.alpha = sp.value("alpha", false);
+          slots_[i].spoutCfg.flip = sp.value("flip", false);
+        }
+        slots_[i].spoutWanted = j["slots"][i].value("spoutActive", false);
         if (j["slots"][i].contains("route"))
           for (int m = 0; m < kMixes && m < (int)j["slots"][i]["route"].size(); m++)
             slots_[i].route[m] = routeFromName(j["slots"][i]["route"][m].get<std::string>());

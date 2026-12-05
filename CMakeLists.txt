@@ -22,7 +22,7 @@ set(NDI_SDK_DIR "C:/Program Files/NDI/NDI 6 SDK" CACHE PATH "Root of the NDI SDK
 set(DECKLINK_SDK_DIR "" CACHE PATH "DeckLink SDK Win/Include folder (contains DeckLinkAPI.idl). Optional.")
 
 add_executable(switcher
-  src/main.cpp src/mixer.cpp src/lowerthird.cpp src/ndi_io.cpp src/decklink_out.cpp src/gpu.cpp src/stream.cpp)
+  src/main.cpp src/mixer.cpp src/lowerthird.cpp src/ndi_io.cpp src/decklink_out.cpp src/gpu.cpp src/stream.cpp src/spout_in.cpp)
 
 # Link the C++ runtime into the exe, so the target PC does not need the "Visual C++ Redistributable".
 option(MINIS_STATIC_CRT "Link the C++ runtime statically" ON)
@@ -40,6 +40,31 @@ find_package(Threads REQUIRED)
 target_link_libraries(switcher PRIVATE Threads::Threads
   "${NDI_SDK_DIR}/Lib/x64/Processing.NDI.Lib.x64.lib"
   d3d11 dxgi d3dcompiler winmm ws2_32 ole32 oleaut32 avrt)
+
+# Spout input (optional): point SPOUT_SDK_DIR at the Spout2 folder (the one containing SPOUTSDK/).
+set(SPOUT_SDK_DIR "" CACHE PATH "Spout2 SDK folder (contains SPOUTSDK/). Optional: enables the Spout input.")
+if(SPOUT_SDK_DIR)
+  set(SP_DX "${SPOUT_SDK_DIR}/SPOUTSDK/SpoutDirectX/SpoutDX")
+  set(SP_GL "${SPOUT_SDK_DIR}/SPOUTSDK/SpoutGL")
+  set(SP_SRC "${SP_DX}/SpoutDX.cpp")
+  foreach(f SpoutCopy SpoutDirectX SpoutFrameCount SpoutSenderNames SpoutSharedMemory SpoutUtils)
+    if(EXISTS "${SP_GL}/${f}.cpp")
+      list(APPEND SP_SRC "${SP_GL}/${f}.cpp")
+    endif()
+  endforeach()
+  if(NOT EXISTS "${SP_DX}/SpoutDX.cpp")
+    message(FATAL_ERROR "SPOUT_SDK_DIR does not contain SPOUTSDK/SpoutDirectX/SpoutDX/SpoutDX.cpp")
+  endif()
+  add_library(spout_dx STATIC ${SP_SRC})
+  target_include_directories(spout_dx PUBLIC "${SP_DX}" "${SP_GL}")
+  target_compile_definitions(spout_dx PRIVATE _CRT_SECURE_NO_WARNINGS)
+  if(MSVC AND MINIS_STATIC_CRT)
+    set_property(TARGET spout_dx PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  endif()
+  target_link_libraries(spout_dx PUBLIC d3d11 dxgi shlwapi version winmm)
+  target_link_libraries(switcher PRIVATE spout_dx)
+  target_compile_definitions(switcher PRIVATE HAVE_SPOUT)
+endif()
 
 if(DECKLINK_SDK_DIR)
   target_compile_definitions(switcher PRIVATE HAVE_DECKLINK)
