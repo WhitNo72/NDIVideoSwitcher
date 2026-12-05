@@ -7,6 +7,8 @@ const INPUTS = [1, 2, 3, 4, 5, 6, 7, 8]
 const mixChoices = MIXES.map((id) => ({ id, label: `Mix ${id}` }))
 const inputChoices = [{ id: 0, label: 'Black' }, ...INPUTS.map((id) => ({ id, label: `Input ${id}` }))]
 const sourceChoices = inputChoices.filter((c) => c.id > 0)
+const EXTS = [1, 2, 3, 4] // external (sound card / Dante) audio inputs
+const extChoices = EXTS.map((id) => ({ id, label: `Ext ${id}` }))
 const onOff = [
 	{ id: 'toggle', label: 'Toggle' },
 	{ id: 'on', label: 'On' },
@@ -27,11 +29,12 @@ const WHITE = combineRgb(255, 255, 255)
 const BLACK = combineRgb(0, 0, 0)
 const GREY = combineRgb(37, 44, 54)
 
-const FEEDBACK_IDS = ['program', 'preview', 'transition_active', 'ftb', 'lt', 'dsk', 'mute', 'in_mute', 'route_is', 'input_connected']
+const FEEDBACK_IDS = ['program', 'preview', 'transition_active', 'ftb', 'lt', 'dsk', 'mute', 'in_mute', 'route_is', 'input_connected', 'stream_live', 'rtmp_in_live', 'spout_in_live', 'usb_in_live', 'ext_mute', 'ext_route_is', 'recording', 'ndi_out']
 
 // Option fields. Dropdowns that pick a keyword (toggle/on/off, route mode, ...) opt out of expression mode.
 const mixOpt = () => ({ type: 'dropdown', id: 'mix', label: 'Mix', default: 1, choices: mixChoices })
 const inputOpt = (choices = inputChoices) => ({ type: 'dropdown', id: 'input', label: 'Input', default: 1, choices })
+const extOpt = () => ({ type: 'dropdown', id: 'ext', label: 'External audio input', default: 1, choices: extChoices })
 const stateOpt = () => ({
 	type: 'dropdown',
 	id: 'state',
@@ -50,6 +53,11 @@ const routeOpt = () => ({
 })
 
 const num = (v) => Number(v)
+const hms = (t) => {
+	t = Math.max(0, Math.floor(t || 0))
+	const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = String(t % 60).padStart(2, "0")
+	return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`
+}
 const onBody = (v) => (v === 'toggle' ? {} : { on: v === 'on' })
 const toggleOrBool = (v) => (v === 'toggle' ? 'toggle' : v === 'on')
 
@@ -139,8 +147,27 @@ export default class SwitcherInstance extends InstanceBase {
 			v[`mix${m.id}_preview`] = name(m.preview)
 			v[`mix${m.id}_transition`] = m.transition.type
 			v[`mix${m.id}_duration`] = m.transition.durationMs
+			const st = m.stream
+			v[`mix${m.id}_stream`] = st ? (st.state === 'live' ? 'LIVE' : st.state === 'starting' ? 'Connecting' : st.state === 'error' ? 'Error' : 'Off') : 'Off'
+			v[`mix${m.id}_stream_kbps`] = st && st.state === 'live' ? Math.round(st.kbps) : 0
+			const rc = m.record
+			v[`mix${m.id}_record`] = rc && rc.active ? (rc.state === 'live' ? 'REC' : 'Starting') : rc && rc.error ? 'Error' : 'Off'
+			v[`mix${m.id}_record_time`] = rc && rc.active ? hms(rc.seconds) : ''
+			v[`mix${m.id}_ndi`] = m.ndi === false ? 'Off' : 'On'
 		}
-		for (const i of s.inputs) v[`input${i.slot}_label`] = i.label
+		for (const i of s.inputs) {
+			v[`input${i.slot}_label`] = i.label
+			const r = i.rtmp
+			v[`input${i.slot}_rtmp`] = r && r.active ? (r.state === 'live' ? 'LIVE' : 'Waiting') : 'Off'
+			const sp = i.spout
+			v[`input${i.slot}_spout`] = sp && sp.active ? (sp.state === 'live' ? 'LIVE' : 'Waiting') : 'Off'
+			const u = i.usb
+			v[`input${i.slot}_usb`] = u && u.active ? (u.state === 'live' ? 'LIVE' : 'Waiting') : 'Off'
+		}
+		for (const x of s.ext ?? []) {
+			v[`ext${x.id}_label`] = x.label
+			v[`ext${x.id}_state`] = !x.device ? 'Off' : x.state === 'live' ? 'LIVE' : 'Waiting'
+		}
 		this.setVariableValues(v)
 		this.checkFeedbacks(...FEEDBACK_IDS)
 	}
@@ -190,6 +217,68 @@ export default class SwitcherInstance extends InstanceBase {
 				],
 				callback: async (a) =>
 					this.call(`mix/${num(a.options.mix)}/transition`, { type: a.options.type, durationMs: num(a.options.dur) }),
+			},
+			stream_out: {
+				name: 'Stream a mix out (RTMP / SRT)',
+				options: [mixOpt(), stateOpt()],
+				callback: async (a) =>
+					this.call(`mix/${num(a.options.mix)}/stream`, {
+						action: a.options.state === 'toggle' ? 'toggle' : a.options.state === 'on' ? 'start' : 'stop',
+					}),
+			},
+			record: {
+				name: 'Record a mix to a file',
+				options: [mixOpt(), stateOpt()],
+				callback: async (a) =>
+					this.call(`mix/${num(a.options.mix)}/record`, {
+						action: a.options.state === 'toggle' ? 'toggle' : a.options.state === 'on' ? 'start' : 'stop',
+					}),
+			},
+			ndi_out: {
+				name: 'NDI output of a mix on / off',
+				options: [mixOpt(), stateOpt()],
+				callback: async (a) => {
+					const m = num(a.options.mix)
+					const cur = this.mix(m)?.ndi !== false
+					const on = a.options.state === 'toggle' ? !cur : a.options.state === 'on'
+					await this.call('output', { mixes: MIXES.map((k) => (k === m ? { ndi: on } : {})) })
+				},
+			},
+			stream_in: {
+				name: 'RTMP / SRT input start / stop',
+				options: [inputOpt(sourceChoices), stateOpt()],
+				callback: async (a) => {
+					const i = num(a.options.input)
+					const on = a.options.state === 'toggle' ? !this.state?.inputs?.[i - 1]?.rtmp?.active : a.options.state === 'on'
+					return this.call(`input/${i}/rtmp`, { action: on ? 'start' : 'stop' })
+				},
+			},
+			usb_in: {
+				name: 'USB camera input start / stop (uses the camera chosen on the Inputs tab)',
+				options: [inputOpt(sourceChoices), stateOpt()],
+				callback: async (a) => {
+					const i = num(a.options.input)
+					const on = a.options.state === 'toggle' ? !this.state?.inputs?.[i - 1]?.usb?.active : a.options.state === 'on'
+					return this.call(`input/${i}/usb`, { action: on ? 'start' : 'stop' })
+				},
+			},
+			usb_mirror: {
+				name: 'USB camera mirror (flip left to right)',
+				options: [inputOpt(sourceChoices), stateOpt()],
+				callback: async (a) => {
+					const i = num(a.options.input)
+					const on = a.options.state === 'toggle' ? !this.state?.inputs?.[i - 1]?.usb?.mirror : a.options.state === 'on'
+					return this.call(`input/${i}/usb`, { mirror: on })
+				},
+			},
+			spout_in: {
+				name: 'Spout input start / stop',
+				options: [inputOpt(sourceChoices), stateOpt()],
+				callback: async (a) => {
+					const i = num(a.options.input)
+					const on = a.options.state === 'toggle' ? !this.state?.inputs?.[i - 1]?.spout?.active : a.options.state === 'on'
+					return this.call(`input/${i}/spout`, { action: on ? 'start' : 'stop' })
+				},
 			},
 			ftb: {
 				name: 'Fade to black',
@@ -269,6 +358,22 @@ export default class SwitcherInstance extends InstanceBase {
 				],
 				callback: async (a) =>
 					this.call(`input/${num(a.options.input)}`, { gain: num(a.options.db) <= -60 ? 0 : Math.pow(10, num(a.options.db) / 20) }),
+			},
+			ext_mute: {
+				name: 'External audio mute',
+				options: [extOpt(), stateOpt()],
+				callback: async (a) => this.call(`ext/${num(a.options.ext)}`, { mute: toggleOrBool(a.options.state) }),
+			},
+			ext_gain: {
+				name: 'External audio fader',
+				options: [extOpt(), { type: 'number', id: 'db', label: 'Level (dB, -60 = off)', default: 0, min: -60, max: 10, clampValues: true }],
+				callback: async (a) =>
+					this.call(`ext/${num(a.options.ext)}`, { gain: num(a.options.db) <= -60 ? 0 : Math.pow(10, num(a.options.db) / 20) }),
+			},
+			ext_route: {
+				name: 'External audio route to mix',
+				options: [extOpt(), mixOpt(), routeOpt()],
+				callback: async (a) => this.call(`ext/${num(a.options.ext)}`, { route: { [num(a.options.mix)]: a.options.mode } }),
 			},
 			route: {
 				name: 'Input audio route to mix',
@@ -369,6 +474,48 @@ export default class SwitcherInstance extends InstanceBase {
 				options: [mixOpt(), inputOpt()],
 				callback: (f) => this.mix(f.options.mix)?.preview === num(f.options.input),
 			},
+			stream_live: {
+				type: 'boolean',
+				name: 'Mix is streaming',
+				defaultStyle: { bgcolor: RED, color: WHITE },
+				options: [mixOpt()],
+				callback: (f) => ['starting', 'live'].includes(this.mix(f.options.mix)?.stream?.state),
+			},
+			recording: {
+				type: 'boolean',
+				name: 'Mix is recording',
+				defaultStyle: { bgcolor: RED, color: WHITE },
+				options: [mixOpt()],
+				callback: (f) => !!this.mix(f.options.mix)?.record?.active,
+			},
+			ndi_out: {
+				type: 'boolean',
+				name: 'Mix NDI output is on',
+				defaultStyle: { bgcolor: GREEN, color: WHITE },
+				options: [mixOpt()],
+				callback: (f) => this.mix(f.options.mix)?.ndi !== false,
+			},
+			rtmp_in_live: {
+				type: 'boolean',
+				name: 'RTMP input is receiving',
+				defaultStyle: { bgcolor: combineRgb(0, 80, 40), color: WHITE },
+				options: [inputOpt(sourceChoices)],
+				callback: (f) => this.state?.inputs?.[num(f.options.input) - 1]?.rtmp?.state === 'live',
+			},
+			usb_in_live: {
+				type: 'boolean',
+				name: 'USB camera input is receiving',
+				defaultStyle: { bgcolor: combineRgb(0, 80, 40), color: WHITE },
+				options: [inputOpt(sourceChoices)],
+				callback: (f) => this.state?.inputs?.[num(f.options.input) - 1]?.usb?.state === 'live',
+			},
+			spout_in_live: {
+				type: 'boolean',
+				name: 'Spout input is receiving',
+				defaultStyle: { bgcolor: combineRgb(0, 80, 40), color: WHITE },
+				options: [inputOpt(sourceChoices)],
+				callback: (f) => this.state?.inputs?.[num(f.options.input) - 1]?.spout?.state === 'live',
+			},
 			transition_active: {
 				type: 'boolean',
 				name: 'Transition running',
@@ -411,6 +558,20 @@ export default class SwitcherInstance extends InstanceBase {
 				options: [inputOpt(sourceChoices)],
 				callback: (f) => !!this.state?.inputs?.[num(f.options.input) - 1]?.mute,
 			},
+			ext_mute: {
+				type: 'boolean',
+				name: 'External audio muted',
+				defaultStyle: { bgcolor: RED, color: WHITE },
+				options: [extOpt()],
+				callback: (f) => !!this.state?.ext?.[num(f.options.ext) - 1]?.mute,
+			},
+			ext_route_is: {
+				type: 'boolean',
+				name: 'External audio route is',
+				defaultStyle: { bgcolor: GREEN, color: WHITE },
+				options: [extOpt(), mixOpt(), { ...routeOpt(), default: 'on' }],
+				callback: (f) => this.state?.ext?.[num(f.options.ext) - 1]?.route?.[String(num(f.options.mix))] === f.options.mode,
+			},
 			route_is: {
 				type: 'boolean',
 				name: 'Input audio route is',
@@ -435,8 +596,22 @@ export default class SwitcherInstance extends InstanceBase {
 			defs[`mix${m}_preview`] = { name: `Mix ${m} preview source` }
 			defs[`mix${m}_transition`] = { name: `Mix ${m} transition type` }
 			defs[`mix${m}_duration`] = { name: `Mix ${m} transition duration (ms)` }
+			defs[`mix${m}_stream`] = { name: `Mix ${m} stream state (LIVE / Connecting / Error / Off)` }
+			defs[`mix${m}_stream_kbps`] = { name: `Mix ${m} stream bitrate (kbit/s)` }
+			defs[`mix${m}_record`] = { name: `Mix ${m} recording state (REC / Starting / Error / Off)` }
+			defs[`mix${m}_record_time`] = { name: `Mix ${m} recording time (m:ss, empty when not recording)` }
+			defs[`mix${m}_ndi`] = { name: `Mix ${m} NDI output (On / Off)` }
 		}
-		for (const i of INPUTS) defs[`input${i}_label`] = { name: `Input ${i} label` }
+		for (const i of INPUTS) {
+			defs[`input${i}_label`] = { name: `Input ${i} label` }
+			defs[`input${i}_rtmp`] = { name: `Input ${i} RTMP state (LIVE / Waiting / Off)` }
+			defs[`input${i}_spout`] = { name: `Input ${i} Spout state (LIVE / Waiting / Off)` }
+			defs[`input${i}_usb`] = { name: `Input ${i} USB camera state (LIVE / Waiting / Off)` }
+		}
+		for (const e of EXTS) {
+			defs[`ext${e}_label`] = { name: `External audio ${e} name` }
+			defs[`ext${e}_state`] = { name: `External audio ${e} device state (LIVE / Waiting / Off)` }
+		}
 		this.setVariableDefinitions(defs)
 	}
 
@@ -513,10 +688,55 @@ export default class SwitcherInstance extends InstanceBase {
 			])
 			inMute.push(`inmute_${i}`)
 		}
+		const extMute = []
+		for (const e of EXTS) {
+			presets[`extmute_${e}`] = btn(`Ext ${e} mute`, `MUTE\\n$(${this.label}:ext${e}_label)`, 'ext_mute', { ext: e, state: 'toggle' }, [
+				{ feedbackId: 'ext_mute', options: { ext: e }, style: { bgcolor: RED, color: WHITE } },
+			])
+			extMute.push(`extmute_${e}`)
+		}
 		sections.push({
 			id: 'input-audio',
 			name: 'Input audio',
-			definitions: [{ id: 'input-audio-mute', type: 'simple', name: 'Mute', presets: inMute }],
+			definitions: [
+				{ id: 'input-audio-mute', type: 'simple', name: 'Mute', presets: inMute },
+				{ id: 'ext-audio-mute', type: 'simple', name: 'External audio (sound card) mute', presets: extMute },
+			],
+		})
+
+		const strm = []
+		for (const m of MIXES) {
+			presets[`stream_${m}`] = btn(`Stream mix ${m}`, `STREAM\\nMIX ${m}\\n$(${this.label}:mix${m}_stream)`, 'stream_out', { mix: m, state: 'toggle' }, [
+				{ feedbackId: 'stream_live', options: { mix: m }, style: { bgcolor: RED, color: WHITE } },
+			])
+			strm.push(`stream_${m}`)
+			presets[`rec_${m}`] = btn(`Record mix ${m}`, `REC\\nMIX ${m}\\n$(${this.label}:mix${m}_record_time)`, 'record', { mix: m, state: 'toggle' }, [
+				{ feedbackId: 'recording', options: { mix: m }, style: { bgcolor: RED, color: WHITE } },
+			])
+			strm.push(`rec_${m}`)
+			presets[`ndi_${m}`] = btn(`NDI output mix ${m}`, `NDI OUT\\nMIX ${m}\\n$(${this.label}:mix${m}_ndi)`, 'ndi_out', { mix: m, state: 'toggle' }, [
+				{ feedbackId: 'ndi_out', options: { mix: m }, style: { bgcolor: GREEN, color: WHITE } },
+			])
+			strm.push(`ndi_${m}`)
+		}
+		for (const i of INPUTS) {
+			presets[`rtmpin_${i}`] = btn(`RTMP input ${i}`, `RTMP IN\\n${label(i)}\\n$(${this.label}:input${i}_rtmp)`, 'stream_in', { input: i, state: 'toggle' }, [
+				{ feedbackId: 'rtmp_in_live', options: { input: i }, style: { bgcolor: combineRgb(0, 80, 40), color: WHITE } },
+			])
+			strm.push(`rtmpin_${i}`)
+			presets[`spoutin_${i}`] = btn(`Spout input ${i}`, `SPOUT\\n${label(i)}\\n$(${this.label}:input${i}_spout)`, 'spout_in', { input: i, state: 'toggle' }, [
+				{ feedbackId: 'spout_in_live', options: { input: i }, style: { bgcolor: combineRgb(0, 80, 40), color: WHITE } },
+			])
+			strm.push(`spoutin_${i}`)
+			presets[`usbin_${i}`] = btn(`USB camera input ${i}`, `USB CAM\\n${label(i)}\\n$(${this.label}:input${i}_usb)`, 'usb_in', { input: i, state: 'toggle' }, [
+				{ feedbackId: 'usb_in_live', options: { input: i }, style: { bgcolor: combineRgb(0, 80, 40), color: WHITE } },
+			])
+			strm.push(`usbin_${i}`)
+		}
+		sections.push({
+			id: 'streaming',
+			name: 'Streaming',
+			definitions: [{ id: 'streaming-ctl', type: 'simple', name: 'Recording, NDI out, RTMP / SRT out and in', presets: strm }],
 		})
 
 		this.setPresetDefinitions(sections, presets)

@@ -36,7 +36,7 @@ button.in.off{opacity:.45}
 .btn{padding:9px 16px;background:#252c36;border:1px solid var(--line);border-radius:6px;color:var(--txt);cursor:pointer;font-weight:600}
 .btn:hover{background:#2e3744}.btn.cut{background:var(--pgm);border-color:var(--pgm)}.btn.auto{background:var(--acc);border-color:var(--acc)}
 .btn.lit{background:var(--pgm);border-color:var(--pgm)}.btn.ltlit{background:#c98a00;border-color:#c98a00}
-select,input[type=text],input[type=number]{background:#0f1318;border:1px solid var(--line);color:var(--txt);padding:7px;border-radius:5px;font-size:13px}
+select,input[type=text],input[type=number],input[type=password]{background:#0f1318;border:1px solid var(--line);color:var(--txt);padding:7px;border-radius:5px;font-size:13px}
 .bar{height:6px;background:#0f1318;border-radius:3px;overflow:hidden;margin-top:10px}.bar i{display:block;height:100%;width:0;background:var(--acc)}
 table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;font-size:13px}
 td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
@@ -46,9 +46,12 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
 .console{display:flex;gap:8px;overflow-x:auto;padding-bottom:8px}
 .strip{background:#151a20;border:1px solid var(--line);border-radius:8px;padding:8px;width:108px;flex:0 0 auto;display:flex;flex-direction:column;gap:6px;align-items:center;font-size:12px}
 .strip.mst{width:128px;border-color:var(--acc)}
+.strip.ext{border-color:#6e56cf}
 .strip .nm{font-weight:600;max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .strip select{width:92px;font-size:11px;padding:3px}
 .strip input[type=number]{width:54px;padding:3px}
+.strip .rt select{width:70px}
+.strip.hide{display:none}
 .mtr{display:flex;gap:4px;align-items:flex-end}
 .m{position:relative;width:10px;height:170px;background:#0b0e12;border-radius:2px;overflow:hidden}
 .m i{position:absolute;bottom:0;left:0;right:0;height:0;background:linear-gradient(to top,#30a46c 0,#30a46c 68%,#d9a400 83%,#e5484d 100%);background-size:100% 170px;background-position:bottom}
@@ -59,27 +62,102 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
 .rt{display:flex;gap:4px;align-items:center;color:var(--mut);font-size:11px}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:24px;max-width:960px}
 .panel h3{margin:10px 0 8px;font-size:14px}
+.icards{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:12px}
+.icard{background:#151a20;border:1px solid var(--line);border-radius:8px;padding:10px}
+.icard.live{border-color:var(--pvw)}
+.ihead{display:flex;gap:10px;align-items:flex-start}
+.ihead img{width:128px;aspect-ratio:16/9;background:#000;border-radius:4px;flex:0 0 auto}
+.ig{grid-template-columns:96px minmax(0,1fr);margin-top:8px;gap:6px 10px}
+.ig>select,.ig>.dc>select,.ig>.dc>input[type=text],.ig>.dc>.dc>input[type=text]{width:100%;min-width:0}
+.ig select,.ig input[type=text]{max-width:100%}
+.dc{display:contents}.dc.hide{display:none}
+.tag{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.06em;padding:2px 6px;border-radius:4px;background:#252c36;color:var(--mut);margin-left:6px}
+.tag.on{background:var(--pvw);color:#fff}
 </style>
 </head>
 <body>
 <header>
   <h1>Mini Switcher</h1>
-  <nav><button id="t-mix" class="sel">Mixers</button><button id="t-aud">Audio</button><button id="t-set">Inputs &amp; Lower third</button><button id="t-out">Output</button></nav>
+  <nav><button id="t-mix" class="sel">Switcher</button><button id="t-aud">Audio</button><button id="t-in">Inputs</button><button id="t-out">Outputs</button><button id="t-gfx">Lower third</button></nav>
   <a class="btn sm" href="/multiview.html" target="_blank" style="text-decoration:none">Multiview</a>
   <span><span class="dot" id="conn"></span><span id="fmt">offline</span></span>
 </header>
 <main>
   <div id="gpuwarn" class="warn hide">The GPU compositor is not running. Check the console output of switcher.exe.</div>
   <section id="mixes" class="mixes"></section>
-  <section id="settings" class="hide">
+  <section id="audio" class="hide">
+    <div class="panel">
+      <h2>Audio mixer</h2>
+      <div class="sub">Every input has a fader, balance, mute, channel select and lip-sync delay, plus a route per mix: <b>afv</b> follows video (program, the preview during transitions, the key source while the key is up, and the lower-third input while it is shown), <b>on</b> is always mixed in, <b>off</b> never. The purple <b>EXT</b> strips are the sound card / Dante inputs: they appear once a device is chosen for them on the <b>Inputs</b> tab. Input meters are pre-fader; mix meters are after the master fader and limiter. Double-click a balance slider to centre it.</div>
+      <div class="console" id="console"></div>
+      <div class="row"><span class="lbl">Buffer</span>
+        <select id="alat"><option value="30">30 ms</option><option value="60">60 ms</option><option value="100">100 ms</option><option value="150">150 ms</option><option value="250">250 ms</option><option value="400">400 ms</option></select>
+        <span class="sub" style="margin:0">Input jitter buffer (adds latency). Raise it if an input reports underruns.</span></div>
+    </div>
+  </section>
+  <section id="inputs" class="hide">
     <div class="panel" style="margin-bottom:16px">
-      <h2>NDI inputs</h2>
-      <div class="sub">Assign a discovered NDI source to each slot. Scaling decides how a source that is not 16:9 fills the frame: fit leaves bars, fill crops, stretch distorts, and "Fit + blurred background" fits the whole picture and fills the bars with a blurred, enlarged copy of it (use the slider for how blurry). Settings are saved automatically. A source with alpha (shown as ALPHA) can be used as a downstream key or as the lower third.</div>
-      <table><thead><tr><th>#</th><th>Preview</th><th>Label</th><th>NDI source</th><th>Scaling</th><th>Signal</th></tr></thead><tbody id="slots"></tbody></table>
+      <h2>Video inputs</h2>
+      <div class="sub">Choose where each input gets its picture (and sound): <b>NDI</b> from the network, a <b>USB camera</b> or capture device (webcam, HDMI-to-USB dongle, Cam Link; choose a sound device to go with it), an <b>RTMP / SRT</b> stream (an encoder such as OBS or a phone publishing to this PC, or a server to pull from), or <b>Spout</b> from another program on this PC (Resolume, TouchDesigner, OBS with the Spout plugin; picture only). Starting a camera, stream or Spout takes the input over from NDI, and choosing an NDI source again stops it. <b>Scaling</b> decides how a picture that is not 16:9 fills the frame. An input with alpha can be used as a downstream key or as the lower third. Settings are saved automatically.</div>
+      <div id="ffwarn2" class="sub" style="color:#ff9f43"></div>
+      <div id="spwarn" class="sub" style="color:#ff9f43"></div>
+      <div class="icards" id="icards"></div>
+    </div>
+    <div class="panel" style="margin-bottom:16px">
+      <h2>External audio inputs (sound cards, Dante)</h2>
+      <div class="sub">Sound from any recording device in Windows: Dante Virtual Soundcard, a desk's USB audio, an audio interface or line-in. Each one is an <b>EXT</b> strip on the Audio tab, where you also choose its channel (or pair), fader and routes. <b>afv follows</b> makes its <b>afv</b> route follow a video input, for example a lectern mic that is only heard while the lectern camera is on air. For Dante Virtual Soundcard, set it to <b>WDM</b> (not ASIO) and run it at 48 kHz. A device that is unplugged or restarts is picked up again by itself.</div>
+      <div id="extcfg"></div>
     </div>
     <div class="panel">
+      <h2>NDI network</h2>
+      <div class="sub">NDI normally finds sources by itself on the same network. If a device such as a ZowieBox is missing from the NDI source lists, type its IP address here (several can be separated by commas) and the switcher will ask it directly. That also works across subnets and when the network blocks automatic discovery. Leave the group empty unless the device sends in an NDI group other than "public".</div>
+      <div class="grid2">
+        <label>Extra IP addresses</label><input type="text" id="dxip" placeholder="192.168.1.50, 192.168.1.51">
+        <label>NDI groups</label><input type="text" id="dgrp" placeholder="(default)">
+        <label>Found now</label><span id="dcount">-</span>
+      </div>
+      <div class="row"><button class="btn auto" id="dapply">Apply</button><span id="dmsg" class="sub" style="margin:0"></span></div>
+    </div>
+  </section>
+  <section id="output" class="hide">
+    <div class="panel" style="margin-bottom:16px">
+      <h2>Video outputs</h2>
+      <div class="sub">Each mix has its own resolution, frame rate and DeckLink card, so for example Mix 1 can be 1080p29.97 for the main screen and Mix 2 720p25 for a stream. Each mix can also be sent as an NDI source named after the NDI output name; untick <b>NDI output</b> for a mix that is only needed on its DeckLink card, a stream or a recording, which saves network bandwidth and processor time. Turning NDI on or off does not interrupt the mix. Applying a change restarts only the mixes you changed (about a second) and the other one keeps running. A DeckLink card only supports 1280x720, 1920x1080 and 3840x2160 at standard frame rates, and a Mini Monitor HD is limited to HD; any other size runs NDI-only and the card shows "not running". Command-line options such as --fps override these saved settings at start-up.</div>
+      <div class="cols">
+        <div><h3>Mix 1</h3><div class="grid2">
+          <label>Resolution</label><select id="ores1"><option value="1280x720">1280 x 720 (720p)</option><option value="1920x1080">1920 x 1080 (1080p)</option><option value="2560x1440">2560 x 1440 (1440p)</option><option value="3840x2160">3840 x 2160 (4K UHD)</option><option value="custom">Custom size</option></select>
+          <label>Width x height</label><span><input type="number" id="ow1" min="320" max="7680" step="2" style="width:90px"> x <input type="number" id="oh1" min="180" max="4320" step="2" style="width:90px"></span>
+          <label>Frame rate</label><select id="ofps1"></select>
+          <label>DeckLink card</label><select id="ocard1"></select>
+          <label>NDI output</label><label class="sub" style="margin:0"><input type="checkbox" id="ondi1"> send this mix on the network</label>
+        </div></div>
+        <div><h3>Mix 2</h3><div class="grid2">
+          <label>Resolution</label><select id="ores2"><option value="1280x720">1280 x 720 (720p)</option><option value="1920x1080">1920 x 1080 (1080p)</option><option value="2560x1440">2560 x 1440 (1440p)</option><option value="3840x2160">3840 x 2160 (4K UHD)</option><option value="custom">Custom size</option></select>
+          <label>Width x height</label><span><input type="number" id="ow2" min="320" max="7680" step="2" style="width:90px"> x <input type="number" id="oh2" min="180" max="4320" step="2" style="width:90px"></span>
+          <label>Frame rate</label><select id="ofps2"></select>
+          <label>DeckLink card</label><select id="ocard2"></select>
+          <label>NDI output</label><label class="sub" style="margin:0"><input type="checkbox" id="ondi2"> send this mix on the network</label>
+        </div></div>
+      </div>
+      <div class="grid2" style="margin-top:14px"><label>NDI output name</label><input type="text" id="oname" maxlength="40"></div>
+      <div class="row"><button class="btn auto" id="oapply">Apply</button><button class="btn" id="ocopy">Copy Mix 1 format to Mix 2</button><span id="oerr" class="sub" style="margin:0"></span></div>
+    </div>
+    <div class="panel">
+      <h2>Streaming (RTMP / SRT)</h2>
+      <div class="sub">Sends a mix to YouTube, Twitch, Facebook or any RTMP / SRT server. The picture and sound are exactly what the mix sends out. ffmpeg does the encoding; <b>nvenc</b>, <b>qsv</b> and <b>amf</b> use the graphics card and leave the processor free. Changing a mix's resolution restarts its stream. The stream key is stored in the settings file on this PC and never shown again. A stream does not start by itself when the program starts.</div>
+      <div id="ffwarn" class="sub" style="color:#ff9f43"></div>
+      <div class="cols" id="sout"></div>
+    </div>
+    <div class="panel" style="margin-top:16px">
+      <h2>Recording</h2>
+      <div class="sub">Records a mix to a file on this PC, with the same picture and sound the mix sends out, at the mix's full resolution. A mix can record and stream at the same time. Files are named after the NDI output name, the mix and the start time, and are never overwritten. <b>mp4</b> plays everywhere; <b>mkv</b> is the safest if the PC could lose power mid-recording. Leave the folder empty to use the Videos folder. Recording also uses ffmpeg, and a recording does not start by itself when the program starts.</div>
+      <div class="cols" id="rout"></div>
+    </div>
+  </section>
+  <section id="graphics" class="hide">
+    <div class="panel">
       <h2>Lower third</h2>
-      <div class="sub">One lower third, shown or hidden on each mix independently. Use the built-in text strap, a PNG with transparency (authored for a 1920-wide canvas), or a video input. A video input is laid over the whole frame and fades in and out; it is keyed if it carries alpha, otherwise it is shown opaque. The text and PNG settings below apply to the built-in source.</div>
+      <div class="sub">One lower third, shown or hidden on each mix independently. Use the built-in text strap, a PNG with transparency (authored for a 1920-wide canvas), or a video input. A video input is laid over the whole frame and fades in and out; it is keyed if it carries alpha, otherwise it is shown opaque. The text and PNG settings below apply to the built-in source. The downstream key (DSK) is chosen on each mix on the Switcher tab.</div>
       <div class="grid2">
         <label>Source</label><select id="lsrc"></select>
         <label>Graphic</label><select id="lgfx"><option value="">(built-in text strap)</option></select>
@@ -99,44 +177,12 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
         <button class="btn" id="lt1">Show on Mix 1</button><button class="btn" id="lt2">Show on Mix 2</button></div>
     </div>
   </section>
-  <section id="audio" class="hide">
-    <div class="panel">
-      <h2>Audio mixer</h2>
-      <div class="sub">Each input has a fader, balance, mute, channel select and lip-sync delay, plus a route per mix: <b>afv</b> follows video (program, the preview during transitions, the key source while the key is up, and the lower-third input while it is shown), <b>on</b> is always mixed in, <b>off</b> never. Input meters are pre-fader; mix meters are after the master fader and limiter. Double-click a balance slider to centre it.</div>
-      <div class="console" id="console"></div>
-      <div class="row"><span class="lbl">Buffer</span>
-        <select id="alat"><option value="60">60 ms</option><option value="100">100 ms</option><option value="150">150 ms</option><option value="250">250 ms</option><option value="400">400 ms</option></select>
-        <span class="sub" style="margin:0">Input jitter buffer (adds latency). Raise it if an input reports underruns.</span></div>
-    </div>
-  </section>
-  <section id="output" class="hide">
-    <div class="panel">
-      <h2>Output settings</h2>
-      <div class="sub">Each mix has its own resolution, frame rate and DeckLink card, so for example Mix 1 can be 1080p29.97 for the main screen and Mix 2 720p25 for a stream. Applying a change restarts only the mixes you changed (about a second) and the other one keeps running. A DeckLink card only supports 1280x720, 1920x1080 and 3840x2160 at standard frame rates, and a Mini Monitor HD is limited to HD; any other size runs NDI-only and the card shows "not running". If you start switcher.exe with command-line options such as --fps, those override these saved settings at start-up.</div>
-      <div class="cols">
-        <div><h3>Mix 1</h3><div class="grid2">
-          <label>Resolution</label><select id="ores1"><option value="1280x720">1280 x 720 (720p)</option><option value="1920x1080">1920 x 1080 (1080p)</option><option value="2560x1440">2560 x 1440 (1440p)</option><option value="3840x2160">3840 x 2160 (4K UHD)</option><option value="custom">Custom size</option></select>
-          <label>Width x height</label><span><input type="number" id="ow1" min="320" max="7680" step="2" style="width:90px"> x <input type="number" id="oh1" min="180" max="4320" step="2" style="width:90px"></span>
-          <label>Frame rate</label><select id="ofps1"></select>
-          <label>DeckLink card</label><select id="ocard1"></select>
-        </div></div>
-        <div><h3>Mix 2</h3><div class="grid2">
-          <label>Resolution</label><select id="ores2"><option value="1280x720">1280 x 720 (720p)</option><option value="1920x1080">1920 x 1080 (1080p)</option><option value="2560x1440">2560 x 1440 (1440p)</option><option value="3840x2160">3840 x 2160 (4K UHD)</option><option value="custom">Custom size</option></select>
-          <label>Width x height</label><span><input type="number" id="ow2" min="320" max="7680" step="2" style="width:90px"> x <input type="number" id="oh2" min="180" max="4320" step="2" style="width:90px"></span>
-          <label>Frame rate</label><select id="ofps2"></select>
-          <label>DeckLink card</label><select id="ocard2"></select>
-        </div></div>
-      </div>
-      <div class="grid2" style="margin-top:14px"><label>NDI output name</label><input type="text" id="oname" maxlength="40"></div>
-      <div class="row"><button class="btn auto" id="oapply">Apply</button><button class="btn" id="ocopy">Copy Mix 1 format to Mix 2</button><span id="oerr" class="sub" style="margin:0"></span></div>
-    </div>
-  </section>
 </main>
 <script>
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const api=(p,b)=>fetch('/api/'+p,{method:b===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:b===undefined?undefined:JSON.stringify(b)}).then(r=>r.json());
-let S=null, srcKey='';
+let S=null, ltKey='';
 
 // ---- build the two mixer panels
 const mixesEl=$('#mixes');
@@ -152,6 +198,7 @@ for(const m of [1,2]){
     <select id="m${m}type"><option value="mix">Mix</option><option value="wipe">Wipe</option></select>
     <input type="number" id="m${m}dur" min="100" max="10000" step="100" style="width:80px"> ms
     <button class="btn" id="m${m}ftb">FTB</button><button class="btn" id="m${m}lt">LT: HIDDEN</button>
+    <button class="btn" id="m${m}rec" title="Start or stop recording this mix (settings on the Outputs tab)">REC</button>
   </div>
   <div class="row"><span class="lbl">Audio</span><input type="range" id="m${m}vol" min="0" max="1.5" step="0.05" style="width:150px">
     <button class="btn" id="m${m}mute">MUTE</button>
@@ -169,6 +216,7 @@ for(const m of [1,2]){
   $(`#m${m}auto`).onclick=()=>api(`mix/${m}/auto`,{}).then(render);
   $(`#m${m}ftb`).onclick=()=>api(`mix/${m}/ftb`,{}).then(render);
   $(`#m${m}lt`).onclick=()=>api(`mix/${m}/lt`,{}).then(render);
+  $(`#m${m}rec`).onclick=()=>api(`mix/${m}/record`,{action:'toggle'}).then(r=>{if(r&&r.error)alert('Recording did not start: '+r.error);render(r);});
   $(`#m${m}mute`).onclick=()=>api(`mix/${m}/audio`,{}).then(render);
   $(`#m${m}dsk`).onclick=()=>api(`mix/${m}/dsk`,{}).then(render);
   $(`#m${m}dskin`).onchange=e=>api(`mix/${m}/dsk`,{input:+e.target.value}).then(render);
@@ -185,13 +233,13 @@ function fillDsk(m,s){
 }
 
 function render(s){
-  if(!s||!s.mixes)return; S=s;
+  if(!s||!s.mixes)return; S=s; renderStream(s);
   $('#conn').className='dot on'; const fs=s.mixes.map(mx=>`${mx.format.w}x${mx.format.h} @ ${(mx.format.fpsN/mx.format.fpsD).toFixed(2)}`);
   $('#fmt').textContent=fs[0]===fs[1]?fs[0]:`M1 ${fs[0]} | M2 ${fs[1]}`;
   $('#gpuwarn').classList.toggle('hide',s.gpu!==false);
   for(const mx of s.mixes){
     const m=mx.id;
-    $(`#m${m}sub`).textContent=`${mx.format.w}x${mx.format.h} @ ${(mx.format.fpsN/mx.format.fpsD).toFixed(2)}  |  NDI: ${mx.ndiName}  |  DeckLink: ${mx.decklink>=0?'device '+mx.decklink+(mx.cardClock?' (card clock)':' (not running)'):'off'}`;
+    $(`#m${m}sub`).textContent=`${mx.format.w}x${mx.format.h} @ ${(mx.format.fpsN/mx.format.fpsD).toFixed(2)}  |  NDI: ${mx.ndi===false?'off':mx.ndiName}  |  DeckLink: ${mx.decklink>=0?'device '+mx.decklink+(mx.cardClock?' (card clock)':' (not running)'):'off'}`;
     for(const [bus,key] of [['bp','program'],['bv','preview']])
       document.querySelectorAll(`#m${m}${bus} button`).forEach(b=>{
         const i=+b.dataset.i, inp=i?s.inputs[i-1]:null;
@@ -203,6 +251,7 @@ function render(s){
     $(`#m${m}lt`).classList.toggle('ltlit',mx.lt);
     $(`#m${m}lt`).textContent=mx.lt?'LT: SHOWN':'LT: HIDDEN';
     $(`#m${m}mute`).classList.toggle('lit',mx.mute);
+    if(mx.record){const on=mx.record.active;$(`#m${m}rec`).classList.toggle('lit',on);setText($(`#m${m}rec`),on?'REC '+hms(mx.record.seconds):'REC');}
     $(`#m${m}dsk`).classList.toggle('ltlit',mx.dsk.on);
     $(`#m${m}auto`).textContent=mx.transition.active?'…':'AUTO';
     $(`#m${m}bar`).style.width=(mx.transition.active?mx.transition.progress*100:0)+'%';
@@ -211,30 +260,166 @@ function render(s){
     if(document.activeElement!==$(`#m${m}vol`))$(`#m${m}vol`).value=mx.volume;
     fillDsk(m,s);
   }
-  const key=JSON.stringify(s.sources)+JSON.stringify(s.inputs.map(i=>[i.label,i.source,i.fit,i.blur,i.alpha]))+JSON.stringify(s.lt);
-  if(key!==srcKey&&!$('#settings').contains(document.activeElement)){srcKey=key;buildSlots();fillLt();}
+  renderInputs(s);
+  const lk=JSON.stringify(s.lt)+JSON.stringify(s.inputs.map(i=>[i.label,i.alpha]));
+  if(lk!==ltKey&&!$('#graphics').contains(document.activeElement)){ltKey=lk;fillLt();}
   for(const mx of s.mixes){const b=$('#lt'+mx.id);b.classList.toggle('ltlit',mx.lt);b.textContent=(mx.lt?'Hide on Mix ':'Show on Mix ')+mx.id;}
   renderAudio(s);
   renderOutput(s);
+  renderDiscovery(s);
 }
 
-function buildSlots(){
-  const tb=$('#slots');tb.innerHTML='';
-  for(const inp of S.inputs){
-    const tr=document.createElement('tr');
-    const opts=['',...new Set([...S.sources,inp.source].filter(Boolean))];
-    tr.innerHTML=`<td>${inp.slot}</td><td><img id="th${inp.slot}"></td>
-      <td><input type="text" value="${esc(inp.label)}" data-k="label"></td>
-      <td><select data-k="source">${opts.map(o=>`<option value="${esc(o)}"${o===inp.source?' selected':''}>${esc(o)||'(none)'}</option>`).join('')}</select></td>
-      <td><select data-k="fit">${[['fit','Fit (letterbox)'],['fill','Fill (crop)'],['stretch','Stretch'],['blur','Fit + blurred background']].map(([v,l])=>`<option value="${v}"${v===inp.fit?' selected':''}>${l}</option>`).join('')}</select>
-        <input type="range" min="0" max="100" value="${inp.blur}" data-k="blur" title="Blur strength of the background" style="width:110px;vertical-align:middle;${inp.fit==='blur'?'':'display:none'}"></td>
-      <td>${inp.connected?`${inp.w}x${inp.h}${inp.alpha?' ALPHA':''}`:'—'}</td>`;
-    tr.querySelectorAll('[data-k]').forEach(el=>el.onchange=()=>{
-      if(el.dataset.k==='fit')tr.querySelector('[data-k="blur"]').style.display=el.value==='blur'?'':'none';
-      api('input/'+inp.slot,{[el.dataset.k]:el.dataset.k==='blur'?+el.value:el.value}).then(render);});
-    tb.appendChild(tr);
+// ---- inputs: one card per input, with its source type (NDI / stream / Spout), source settings and scaling
+const NUM=(id,min,max,w)=>`<input type="number" id="${id}" min="${min}" max="${max}" style="width:${w}px">`;
+const FITS=[['fit','Fit (letterbox)'],['fill','Fill (crop)'],['stretch','Stretch'],['blur','Fit + blurred background']];
+const SRC_TYPES=[['none','None'],['ndi','NDI (network)'],['usb','USB camera / capture device'],['stream','RTMP / SRT stream'],['spout','Spout (program on this PC)']];
+const uiType={}, lastType={}, ndiKey={}, usbKey={}, usbFill={};
+// USB camera helpers: the formats of the camera chosen in the menu, and the sound device that probably goes with it
+const camOf=id=>(S&&S.usbCameras||[]).find(c=>c.id===id);
+const fmtVal=(w,h,fps)=>`${w},${h},${fps}`;
+function fillUsbFormats(i,camId,cur){
+  const c=camOf(camId),sel=$(`#us${i}fmt`);
+  let o=`<option value="${fmtVal(0,0,0)}">Automatic (best up to 1080p)</option>`;
+  for(const f of (c?c.formats:[]))o+=`<option value="${fmtVal(f.w,f.h,f.fps)}">${f.w} x ${f.h}, ${f.fps} fps (${esc(f.codec)})</option>`;
+  sel.innerHTML=o;sel.value=cur;if(sel.selectedIndex<0)sel.value=fmtVal(0,0,0);
+}
+function fillUsbAudio(i,cur,curName){
+  const sel=$(`#us${i}aud`),devs=S&&S.audioDevices||[];
+  let o='<option value="">(no sound)</option>'+devs.map(d=>`<option value="${esc(d.id)}" data-name="${esc(d.name)}">${esc(d.name)}</option>`).join('');
+  if(cur&&!devs.some(d=>d.id===cur))o+=`<option value="${esc(cur)}" data-name="${esc(curName||'')}">${esc(curName||'Saved device')} (not connected)</option>`;
+  sel.innerHTML=o;sel.value=cur||'';
+}
+function buildInputs(){
+  let h='';
+  for(let i=1;i<=8;i++) h+=`<div class="icard" id="ic${i}">
+   <div class="ihead"><img id="th${i}"><div style="flex:1;min-width:0">
+     <div class="row" style="margin:0"><b>${i}</b><input type="text" id="in${i}lbl" maxlength="40" placeholder="Name" style="flex:1;min-width:0"></div>
+     <div class="sub" style="margin:6px 0 0"><span id="in${i}sig"></span><span id="in${i}tag"></span></div></div></div>
+   <div class="grid2 ig">
+     <label>Source</label><select id="in${i}type">${SRC_TYPES.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select>
+     <div class="dc" data-t="ndi"><label>NDI source</label><select id="in${i}ndi"></select></div>
+     <div class="dc" data-t="usb">
+       <label>Camera</label><select id="us${i}cam"></select>
+       <label>Format</label><select id="us${i}fmt"></select>
+       <label>Mirror</label><label class="sub" style="margin:0"><input type="checkbox" id="us${i}mir"> flip the picture left to right</label>
+       <label>Sound</label><select id="us${i}aud" title="A sound device to use with this camera, such as its own microphone or the capture device's HDMI audio"></select>
+       <span></span><span><button class="btn sm auto" id="us${i}go">Start</button> <span id="us${i}st" class="sub" style="margin:0"></span></span>
+     </div>
+     <div class="dc" data-t="stream">
+       <label>Mode</label><select id="si${i}mode"><option value="listen">Listen (an encoder publishes to this PC)</option><option value="pull">Pull (play from a server)</option></select>
+       <div class="dc" id="si${i}l"><label>Port / path</label><span>${NUM('si'+i+'port',1024,65535,80)} / <input type="text" id="si${i}path" style="width:150px" maxlength="80"></span></div>
+       <div class="dc hide" id="si${i}p"><label>Address</label><input type="text" id="si${i}url" placeholder="rtmp://server/live/name" maxlength="300"></div>
+       <label>Picture</label><span><select id="si${i}size"><option value="1280x720">1280 x 720</option><option value="1920x1080">1920 x 1080</option><option value="960x540">960 x 540</option><option value="854x480">854 x 480</option><option value="3840x2160">3840 x 2160</option></select>
+         <select id="si${i}fps"><option>25</option><option>30</option><option>50</option><option>60</option></select> fps</span>
+       <label>Sound</label><label class="sub" style="margin:0"><input type="checkbox" id="si${i}aud"> use the stream's sound</label>
+       <span></span><span><button class="btn sm auto" id="si${i}go">Start</button> <span id="si${i}st" class="sub" style="margin:0"></span></span>
+     </div>
+     <div class="dc" data-t="spout">
+       <label>Sender</label><input type="text" id="sp${i}name" list="spsenders" placeholder="Sender name" maxlength="200">
+       <label>Options</label><span><label class="sub" style="margin:0"><input type="checkbox" id="sp${i}alpha"> use its alpha (for keying)</label>
+         <label class="sub" style="margin:0 0 0 10px"><input type="checkbox" id="sp${i}flip"> flip</label></span>
+       <span></span><span><button class="btn sm auto" id="sp${i}go">Start</button> <span id="sp${i}st" class="sub" style="margin:0"></span></span>
+     </div>
+     <label>Scaling</label><span><select id="in${i}fit">${FITS.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select>
+       <input type="range" id="in${i}blur" min="0" max="100" title="Blur strength of the background" style="width:100px;vertical-align:middle"></span>
+   </div></div>`;
+  $('#icards').innerHTML=h+'<datalist id="spsenders"></datalist>';
+  for(let i=1;i<=8;i++){
+    const send=o=>api('input/'+i,o).then(render);
+    $(`#in${i}lbl`).onchange=e=>send({label:e.target.value.trim()||`Input ${i}`});
+    $(`#in${i}ndi`).onchange=e=>send({source:e.target.value});
+    $(`#in${i}fit`).onchange=e=>{showBlur(i,e.target.value);send({fit:e.target.value});};
+    $(`#in${i}blur`).onchange=e=>send({blur:+e.target.value});
+    $(`#in${i}type`).onchange=async e=>{
+      const t=e.target.value,inp=S.inputs[i-1];uiType[i]=t;showType(i,t);
+      if(t==='none'){  // stop whatever feeds the input
+        if(inp.rtmp&&inp.rtmp.active)await api(`input/${i}/rtmp`,{action:'stop'});
+        if(inp.spout&&inp.spout.active)await api(`input/${i}/spout`,{action:'stop'});
+        if(inp.usb&&inp.usb.active)await api(`input/${i}/usb`,{action:'stop'});
+        send({source:''});
+      }
+    };
+    // USB camera
+    $(`#us${i}cam`).onchange=e=>{
+      fillUsbFormats(i,e.target.value,fmtVal(0,0,0));
+      // a camera's own microphone (or a capture device's HDMI sound) is usually a sound device with a similar name
+      const c=camOf(e.target.value),a=$(`#us${i}aud`);
+      if(c&&!a.value){const key=c.name.toLowerCase().replace(/\s*\(.*?\)\s*/g,' ').trim();
+        const m=(S.audioDevices||[]).find(d=>key.length>2&&d.name.toLowerCase().includes(key));if(m)a.value=m.id;}
+    };
+    $(`#us${i}mir`).onchange=e=>api(`input/${i}/usb`,{mirror:e.target.checked}).then(r=>{usbKey[i]='';render(r);});  // at once, running or not
+    $(`#us${i}aud`).onchange=e=>{  // while running, the sound device changes at once
+      if(!S.inputs[i-1].usb.active)return;
+      const o=e.target.selectedOptions[0];
+      api(`input/${i}/usb`,{audioId:e.target.value,audioName:o?o.dataset.name||'':''}).then(r=>{usbKey[i]='';render(r);});
+    };
+    $(`#us${i}go`).onclick=async()=>{
+      const live=S.inputs[i-1].usb.active;
+      const [w,hh,fps]=$(`#us${i}fmt`).value.split(',').map(Number),o=$(`#us${i}aud`).selectedOptions[0];
+      const b=live?{action:'stop'}:{action:'start',id:$(`#us${i}cam`).value,width:w,height:hh,fps,mirror:$(`#us${i}mir`).checked,audioId:$(`#us${i}aud`).value,audioName:o?o.dataset.name||'':''};
+      const r=await api(`input/${i}/usb`,b);usbKey[i]='';strMsg.usb[i]=(r.error&&!live)?r.error:'';render(r);};
+    // RTMP / SRT
+    const showMode=()=>{const l=$(`#si${i}mode`).value==='listen';$(`#si${i}l`).classList.toggle('hide',!l);$(`#si${i}p`).classList.toggle('hide',l);};
+    $(`#si${i}mode`).onchange=showMode;
+    $(`#si${i}go`).onclick=async()=>{
+      const [w,hh]=$(`#si${i}size`).value.split('x').map(Number);
+      const live=S.inputs[i-1].rtmp.active;
+      const b={action:live?'stop':'start',mode:$(`#si${i}mode`).value,port:+$(`#si${i}port`).value,path:$(`#si${i}path`).value.trim(),url:$(`#si${i}url`).value.trim(),width:w,height:hh,fps:+$(`#si${i}fps`).value,audio:$(`#si${i}aud`).checked};
+      const r=await api(`input/${i}/rtmp`,b);strKey.inp[i]='';strMsg.inp[i]=(r.error&&!live)?r.error:'';render(r);};
+    showMode();
+    // Spout
+    $(`#sp${i}go`).onclick=async()=>{
+      const live=S.inputs[i-1].spout.active;
+      const b={action:live?'stop':'start',name:$(`#sp${i}name`).value.trim(),alpha:$(`#sp${i}alpha`).checked,flip:$(`#sp${i}flip`).checked};
+      const r=await api(`input/${i}/spout`,b);strKey.sp[i]='';strMsg.sp[i]=(r.error&&!live)?r.error:'';render(r);};
   }
 }
+function showType(i,t){$(`#ic${i}`).querySelectorAll('[data-t]').forEach(el=>el.classList.toggle('hide',el.dataset.t!==t));}
+function showBlur(i,fit){$(`#in${i}blur`).style.display=fit==='blur'?'':'none';}
+function renderInputs(s){
+  for(const inp of s.inputs){
+    const i=inp.slot;
+    // what actually feeds the input; a type picked in the menu but not started yet is kept until that changes
+    const t=inp.usb&&inp.usb.active?'usb':inp.rtmp&&inp.rtmp.active?'stream':inp.spout&&inp.spout.active?'spout':inp.source?'ndi':'none';
+    if(lastType[i]!==t){lastType[i]=t;delete uiType[i];}
+    const shown=uiType[i]||t;
+    setIf($(`#in${i}type`),shown);showType(i,shown);
+    setIf($(`#in${i}lbl`),inp.label);
+    const nd=$(`#in${i}ndi`),opts=['',...new Set([...s.sources,inp.source].filter(Boolean))],k=JSON.stringify(opts);
+    if(ndiKey[i]!==k&&document.activeElement!==nd){ndiKey[i]=k;
+      nd.innerHTML=opts.map(o=>`<option value="${esc(o)}">${o?esc(o):'(choose a source)'}</option>`).join('');}
+    setIf(nd,inp.source);
+    setIf($(`#in${i}fit`),inp.fit);setIf($(`#in${i}blur`),inp.blur);
+    if(document.activeElement!==$(`#in${i}fit`))showBlur(i,inp.fit);
+    setText($(`#in${i}sig`),inp.connected?`${inp.w} x ${inp.h}${inp.alpha?', alpha':''}`:'No signal');
+    renderUsb(s,inp);
+    const tag=$(`#in${i}tag`),tt={none:'',ndi:'NDI',usb:'USB',stream:'STREAM',spout:'SPOUT'}[t];
+    if(tag.dataset.k!==tt+inp.connected){tag.dataset.k=tt+inp.connected;tag.innerHTML=tt?`<span class="tag${inp.connected?' on':''}">${tt}</span>`:'';}
+    $(`#ic${i}`).classList.toggle('live',!!inp.connected);
+  }
+}
+function renderUsb(s,inp){
+  const i=inp.slot,u=inp.usb;if(!u)return;
+  const ae=document.activeElement,busy=ae&&$(`#ic${i}`).contains(ae)&&ae.matches('select');
+  // the menus are filled from the saved settings when those (or the device lists) change, not while being used
+  if(document.activeElement!==$(`#us${i}mir`))$(`#us${i}mir`).checked=!!u.mirror;
+  const k=JSON.stringify([u.id,u.width,u.height,u.fps,u.audioId,(s.usbCameras||[]).map(c=>[c.id,c.formats.length]),(s.audioDevices||[]).map(d=>d.id)]);
+  if(usbKey[i]!==k&&!busy){usbKey[i]=k;
+    const cams=s.usbCameras||[],cam=$(`#us${i}cam`);
+    let o='<option value="">(choose a camera)</option>'+cams.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+    if(u.id&&!cams.some(c=>c.id===u.id))o+=`<option value="${esc(u.id)}">${esc(u.name||'Saved camera')} (not connected)</option>`;
+    cam.innerHTML=o;cam.value=u.id;
+    fillUsbFormats(i,u.id,fmtVal(u.width,u.height,u.fps));
+    fillUsbAudio(i,u.audioId,u.audioName);
+  }
+  const b=$(`#us${i}go`);
+  setText(b,u.active?'Stop':'Start');b.classList.toggle('auto',!u.active);b.classList.toggle('cut',u.active);
+  let t=u.active?(u.state==='live'?`LIVE, ${u.format}`:u.state==='error'?'Problem':'Waiting'):'';
+  const em=u.active?u.error:strMsg.usb[i]; if(em&&u.state!=='live')t+=(t?' - ':'')+em;
+  if(u.active&&u.audioId&&u.audioState!=='live')t+=` - sound: ${u.audioError||u.audioState}`;
+  setText($(`#us${i}st`),t);
+}
+buildInputs();
 function fillLt(){
   const l=S.lt;$('#l1').value=l.line1;$('#l2').value=l.line2;$('#lacc').value=l.accent.toLowerCase();
   $('#lbg').value=l.bg.toLowerCase();$('#ltx').value=l.text.toLowerCase();$('#lal').value=l.bgAlpha;
@@ -259,6 +444,7 @@ $('#lt1').onclick=()=>api('mix/1/lt',{}).then(render);
 $('#lt2').onclick=()=>api('mix/2/lt',{}).then(render);
 
 // ---- audio console
+const EXTS=4;  // external (sound card) audio inputs
 const ROUTES=['afv','on','off'], CHANS=['auto','1','2','3-4','5-6','7-8'], hold={};
 const dbOf=v=>v>1e-5?20*Math.log10(v):-120;
 const posToGain=p=>p<=0.001?0:Math.pow(10,(-60+p*70)/20);          // fader: -60..+10 dB, bottom = off
@@ -280,6 +466,17 @@ function buildConsole(){
    <div class="rt">M2<select id="s${i}r2">${opts(ROUTES)}</select></div>
    <div class="rt">Delay<input type="number" id="s${i}d" min="0" max="500" step="5">ms</div>
    <div class="sub" id="s${i}u" style="margin:0"></div></div>`;
+  for(let e=1;e<=EXTS;e++) h+=`<div class="strip ext" id="e${e}"><div class="nm" id="e${e}n">Ext ${e}</div>
+   <select id="e${e}c" title="Which channel(s) of the sound device to use"></select>
+   <div class="mtr"><div class="m"><i id="e${e}ml"></i><b id="e${e}pl"></b></div><div class="m"><i id="e${e}mr"></i><b id="e${e}pr"></b></div>
+   <input type="range" class="fader" id="e${e}f" min="0" max="1" step="0.002"></div>
+   <div class="db" id="e${e}db">0.0 dB</div>
+   <input type="range" id="e${e}p" min="-1" max="1" step="0.05" style="width:92px" title="Balance">
+   <button class="btn sm" id="e${e}m">MUTE</button>
+   <div class="rt">M1<select id="e${e}r1">${opts(ROUTES)}</select></div>
+   <div class="rt">M2<select id="e${e}r2">${opts(ROUTES)}</select></div>
+   <div class="rt">Delay<input type="number" id="e${e}d" min="0" max="500" step="5">ms</div>
+   <div class="sub" id="e${e}u" style="margin:0"></div></div>`;
   for(const m of [1,2]) h+=`<div class="strip mst" id="x${m}"><div class="nm">Mix ${m}</div>
    <div class="mtr"><div class="m"><i id="x${m}ml"></i><b id="x${m}pl"></b></div><div class="m"><i id="x${m}mr"></i><b id="x${m}pr"></b></div>
    <input type="range" class="fader" id="x${m}f" min="0" max="1" step="0.002"></div>
@@ -300,6 +497,30 @@ function buildConsole(){
     $(`#s${i}d`).onchange=e=>send({delayMs:+e.target.value});
     for(const m of [1,2]) $(`#s${i}r${m}`).onchange=e=>send({route:{[m]:e.target.value}});
   }
+  for(let e=1;e<=EXTS;e++){
+    const send=o=>api('ext/'+e,o).then(render);
+    const tg=throttle(g=>api('ext/'+e,{gain:g}),60), tp=throttle(p=>api('ext/'+e,{pan:p}),60);
+    $(`#e${e}f`).oninput=ev=>{const g=posToGain(+ev.target.value);$(`#e${e}db`).textContent=fmtDb(g);tg(g);};
+    $(`#e${e}p`).oninput=ev=>tp(+ev.target.value);
+    $(`#e${e}p`).ondblclick=ev=>{ev.target.value=0;send({pan:0});};
+    $(`#e${e}m`).onclick=()=>send({mute:'toggle'});
+    $(`#e${e}c`).onchange=ev=>send({chans:ev.target.value});
+    $(`#e${e}d`).onchange=ev=>send({delayMs:+ev.target.value});
+    for(const m of [1,2]) $(`#e${e}r${m}`).onchange=ev=>send({route:{[m]:ev.target.value}});
+  }
+  let c='';
+  for(let e=1;e<=EXTS;e++) c+=`<div class="row" style="border-top:1px solid var(--line);padding-top:10px;align-items:center">
+    <b style="min-width:50px">Ext ${e}</b>
+    <input type="text" id="ec${e}lbl" style="width:130px" maxlength="40" placeholder="Name">
+    <select id="ec${e}dev" style="width:300px"></select>
+    <span class="sub" style="margin:0">afv follows</span><select id="ec${e}fol"></select>
+    <span id="ec${e}st" class="sub" style="margin:0"></span></div>`;
+  $('#extcfg').innerHTML=c;
+  for(let e=1;e<=EXTS;e++){
+    $(`#ec${e}lbl`).onchange=ev=>api('ext/'+e,{label:ev.target.value.trim()||`Ext ${e}`}).then(render);
+    $(`#ec${e}dev`).onchange=ev=>{const o=ev.target.selectedOptions[0];api('ext/'+e,{device:ev.target.value,deviceName:o?o.dataset.name||'':''}).then(render);};
+    $(`#ec${e}fol`).onchange=ev=>api('ext/'+e,{follow:+ev.target.value}).then(render);
+  }
   for(const m of [1,2]){
     const tv=throttle(g=>api(`mix/${m}/audio`,{volume:g}),60);
     $(`#x${m}f`).oninput=e=>{const g=posToGain(+e.target.value);$(`#x${m}db`).textContent=fmtDb(g);tv(g);};
@@ -318,6 +539,7 @@ function renderAudio(s){
     for(const m of [1,2])setIf($(`#s${i}r${m}`),inp.route[m]);
     $(`#s${i}u`).textContent=inp.underruns?`${inp.underruns} underruns`:'';
   });
+  renderExt(s);
   s.mixes.forEach(mx=>{const m=mx.id;
     setIf($(`#x${m}f`),gainToPos(mx.volume));
     if(document.activeElement!==$(`#x${m}f`))$(`#x${m}db`).textContent=fmtDb(mx.volume);
@@ -325,6 +547,44 @@ function renderAudio(s){
     $(`#x${m}g`).textContent=mx.cardUnderruns?`card: ${mx.cardUnderruns} underruns`:'';
   });
   setIf($('#alat'),s.audioLatencyMs);
+}
+// channel menu for a device with n channels: the pairs first, then each channel on its own
+function chanOpts(n,cur){
+  n=Math.max(2,Math.min(64,n||2));const a=[];
+  for(let k=1;k<n;k+=2)a.push(`${k}-${k+1}`);
+  for(let k=1;k<=n;k++)a.push(String(k));
+  if(cur&&!a.includes(cur))a.push(cur);
+  return a.map(x=>`<option value="${x}">${x.includes('-')?'Ch '+x:'Ch '+x+' (mono)'}</option>`).join('');
+}
+const extKey={};
+function renderExt(s){
+  const devs=s.audioDevices||[];
+  (s.ext||[]).forEach(x=>{const e=x.id;
+    const dv=devs.find(d=>d.id===x.device)||devs.find(d=>x.deviceName&&d.name===x.deviceName);
+    const nCh=x.channels||(dv?dv.channels:2);
+    // rebuild the menus only when what they list changes, so an open menu is not reset under the mouse
+    const k=JSON.stringify([devs,x.device,x.deviceName,nCh,x.chans,s.inputs.map(i=>i.label)]);
+    const ae=document.activeElement;
+    if(k!==extKey[e]&&!$('#audio').contains(ae)&&!$('#extcfg').contains(ae)){extKey[e]=k;
+      let o='<option value="">(off)</option>'+devs.map(d=>`<option value="${esc(d.id)}" data-name="${esc(d.name)}">${esc(d.name)} (${d.channels} ch, ${d.rate/1000} kHz)</option>`).join('');
+      if(x.device&&!dv)o+=`<option value="${esc(x.device)}" data-name="${esc(x.deviceName)}">${esc(x.deviceName||'Saved device')} (not connected)</option>`;
+      $(`#ec${e}dev`).innerHTML=o;$(`#ec${e}dev`).value=x.device;
+      $(`#e${e}c`).innerHTML=chanOpts(nCh,x.chans);
+      $(`#ec${e}fol`).innerHTML='<option value="0">(none)</option>'+s.inputs.map(i=>`<option value="${i.slot}">${i.slot}: ${esc(i.label)}</option>`).join('');
+    }
+    setIf($(`#ec${e}lbl`),x.label);setIf($(`#ec${e}fol`),String(x.follow));setIf($(`#e${e}c`),x.chans);
+    $(`#e${e}n`).textContent=x.label;
+    $(`#e${e}`).classList.toggle('hide',!x.device);  // an unused EXT strip stays out of the way until a device is chosen
+    setIf($(`#e${e}f`),gainToPos(x.gain));
+    if(document.activeElement!==$(`#e${e}f`))$(`#e${e}db`).textContent=fmtDb(x.gain);
+    setIf($(`#e${e}p`),x.pan);setIf($(`#e${e}d`),x.delayMs);
+    $(`#e${e}m`).classList.toggle('lit',x.mute);
+    for(const m of [1,2])setIf($(`#e${e}r${m}`),x.route[m]);
+    $(`#e${e}u`).textContent=!x.device?'no device':x.state==='live'?(x.underruns?`${x.underruns} underruns`:''):x.state;
+    let t=!x.device?'':x.state==='live'?`LIVE, ${x.channels} ch at ${x.rate/1000} kHz`:x.state==='error'?'Problem':'Waiting for the device';
+    if(x.device&&x.error)t+=' - '+x.error;
+    setText($(`#ec${e}st`),t);
+  });
 }
 function meter(bar,pk,lin,key){
   const db=dbOf(lin),now=performance.now(),h=hold[key]||(hold[key]={v:-120,t:now});
@@ -335,6 +595,7 @@ function meter(bar,pk,lin,key){
 }
 function updateMeters(mt){
   mt.inputs.forEach((p,k)=>{const i=k+1;meter($(`#s${i}ml`),$(`#s${i}pl`),p[0],'i'+i+'l');meter($(`#s${i}mr`),$(`#s${i}pr`),p[1],'i'+i+'r');});
+  (mt.ext||[]).forEach((p,k)=>{const e=k+1;meter($(`#e${e}ml`),$(`#e${e}pl`),p[0],'e'+e+'l');meter($(`#e${e}mr`),$(`#e${e}pr`),p[1],'e'+e+'r');});
   mt.mixes.forEach((p,k)=>{const m=k+1;meter($(`#x${m}ml`),$(`#x${m}pl`),p[0],'x'+m+'l');meter($(`#x${m}mr`),$(`#x${m}pr`),p[1],'x'+m+'r');
     $(`#x${m}gr`).textContent=p[2]<-0.1?`limiter ${p[2].toFixed(1)} dB`:'';});
 }
@@ -360,7 +621,7 @@ function buildOutput(){
     try{
       const r=await fetch('/api/output',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
         ndiPrefix:$('#oname').value.trim(),
-        mixes:[1,2].map(m=>({width:+$(`#ow${m}`).value,height:+$(`#oh${m}`).value,fps:+$(`#ofps${m}`).value,decklink:+$(`#ocard${m}`).value}))})});
+        mixes:[1,2].map(m=>({width:+$(`#ow${m}`).value,height:+$(`#oh${m}`).value,fps:+$(`#ofps${m}`).value,decklink:+$(`#ocard${m}`).value,ndi:$(`#ondi${m}`).checked}))})});
       const st=await r.json(); outKey=''; render(st);
       $('#oerr').style.color=r.ok?'':'#e5484d';
       $('#oerr').textContent=st.outputError||(r.ok?'Applied.':'Failed.');
@@ -377,14 +638,131 @@ function renderOutput(s){
     $(`#ores${m}`).value=preset?v:'custom';
     $(`#ow${m}`).value=o.width;$(`#oh${m}`).value=o.height;$(`#ow${m}`).disabled=$(`#oh${m}`).disabled=preset;
     const best=[...$(`#ofps${m}`).options].reduce((a,b)=>Math.abs(+b.value-o.fps)<Math.abs(+a.value-o.fps)?b:a);
-    $(`#ofps${m}`).value=best.value;$(`#ocard${m}`).value=o.decklink;});
+    $(`#ofps${m}`).value=best.value;$(`#ocard${m}`).value=o.decklink;$(`#ondi${m}`).checked=o.ndi!==false;});
 }
 buildOutput();
 
+// ---- NDI source discovery
+let discKey='';
+function renderDiscovery(s){
+  if(!s.discovery)return;
+  const n=s.discovery.count;
+  $('#dcount').textContent=n===0?'no NDI sources found yet':`${n} found: ${s.sources.join(', ')}`;
+  const k=JSON.stringify([s.discovery.extraIps,s.discovery.groups]);
+  if(k===discKey||$('#inputs').contains(document.activeElement))return;
+  discKey=k;$('#dxip').value=s.discovery.extraIps;$('#dgrp').value=s.discovery.groups;
+}
+$('#dapply').onclick=()=>{
+  $('#dmsg').textContent='Searching...';
+  api('discovery',{extraIps:$('#dxip').value,groups:$('#dgrp').value}).then(st=>{discKey='';render(st);
+    $('#dmsg').textContent='Applied. New sources can take a few seconds to appear.';});
+};
+
+// ---- streaming (RTMP / SRT in and out)
+function setText(el,t){if(el&&el.textContent!==t)el.textContent=t;}
+const STATE_TXT={idle:'Not streaming',starting:'Connecting...',live:'LIVE',waiting:'Waiting',error:'Problem'};
+function buildStream(){
+  let h='';
+  for(const m of [1,2]) h+=`<div><h3>Mix ${m}</h3><div class="grid2">
+    <label>Address</label><input type="text" id="so${m}url" placeholder="rtmp://a.rtmp.youtube.com/live2" maxlength="300">
+    <label>Stream key</label><input type="password" id="so${m}key" autocomplete="off" maxlength="200">
+    <label>Encoder</label><select id="so${m}enc"><option value="x264">x264 (processor)</option><option value="nvenc">NVIDIA NVENC</option><option value="qsv">Intel Quick Sync</option><option value="amf">AMD AMF</option></select>
+    <label>Video bitrate (kbit/s)</label>${NUM('so'+m+'br',300,50000,90)}
+    <label>Stream height</label><select id="so${m}h"><option value="0">Same as the mix</option><option value="1080">1080</option><option value="720">720</option><option value="540">540</option><option value="480">480</option><option value="360">360</option></select>
+    <label>Keyframe every (s)</label>${NUM('so'+m+'ki',1,10,60)}
+    <label>Audio bitrate (kbit/s)</label>${NUM('so'+m+'ab',64,320,70)}
+  </div><div class="row"><button class="btn auto" id="so${m}go">Start streaming</button><button class="btn" id="so${m}save">Save settings</button><span id="so${m}st" class="sub" style="margin:0"></span></div></div>`;
+  $('#sout').innerHTML=h;
+  let r='';
+  for(const m of [1,2]) r+=`<div><h3>Mix ${m}</h3><div class="grid2">
+    <label>Folder</label><input type="text" id="ro${m}dir" maxlength="400">
+    <label>File type</label><select id="ro${m}fmt"><option value="mp4">mp4</option><option value="mov">mov</option><option value="mkv">mkv</option></select>
+    <label>Encoder</label><select id="ro${m}enc"><option value="x264">x264 (processor)</option><option value="nvenc">NVIDIA NVENC</option><option value="qsv">Intel Quick Sync</option><option value="amf">AMD AMF</option></select>
+    <label>Video bitrate (kbit/s)</label>${NUM('ro'+m+'br',1000,150000,90)}
+    <label>Audio bitrate (kbit/s)</label>${NUM('ro'+m+'ab',64,320,70)}
+  </div><div class="row"><button class="btn auto" id="ro${m}go">Start recording</button><button class="btn" id="ro${m}save">Save settings</button><span id="ro${m}st" class="sub" style="margin:0"></span></div></div>`;
+  $('#rout').innerHTML=r;
+  for(const m of [1,2]){
+    const body=()=>({folder:$(`#ro${m}dir`).value.trim(),format:$(`#ro${m}fmt`).value,encoder:$(`#ro${m}enc`).value,bitrateKbps:+$(`#ro${m}br`).value,audioKbps:+$(`#ro${m}ab`).value});
+    $(`#ro${m}save`).onclick=()=>api(`mix/${m}/record`,body()).then(x=>{strKey.rec[m]='';strMsg.rec[m]='';render(x);});
+    $(`#ro${m}go`).onclick=async()=>{const b=body();const on=S.mixes[m-1].record.active;b.action=on?'stop':'start';
+      const x=await api(`mix/${m}/record`,b);strKey.rec[m]='';strMsg.rec[m]=(x.error&&!on)?x.error:'';render(x);};
+  }
+  for(const m of [1,2]){
+    const body=()=>{const b={url:$(`#so${m}url`).value.trim(),encoder:$(`#so${m}enc`).value,bitrateKbps:+$(`#so${m}br`).value,height:+$(`#so${m}h`).value,keyintSec:+$(`#so${m}ki`).value,audioKbps:+$(`#so${m}ab`).value};
+      const k=$(`#so${m}key`).value; if(k) b.key=k; return b;};
+    $(`#so${m}save`).onclick=()=>api(`mix/${m}/stream`,body()).then(r=>{$(`#so${m}key`).value='';strKey.out[m]='';strMsg.out[m]='';render(r);});
+    $(`#so${m}go`).onclick=async()=>{const b=body();const live=['starting','live'].includes(S.mixes[m-1].stream.state);b.action=live?'stop':'start';
+      const r=await api(`mix/${m}/stream`,b);$(`#so${m}key`).value='';strKey.out[m]='';strMsg.out[m]=(r.error&&!live)?r.error:'';render(r);};
+  }
+}
+const strKey={out:{},inp:{},sp:{},rec:{}},strMsg={out:{},inp:{},sp:{},usb:{},rec:{}};
+function hms(t){t=Math.max(0,t|0);const h=Math.floor(t/3600),m=Math.floor(t/60)%60,x=t%60;return (h?h+':':'')+String(m).padStart(h?2:1,'0')+':'+String(x).padStart(2,'0');}
+function baseName(f){return f.split(/[\\/]/).pop();}
+function renderStream(s){
+  const warn=s.ffmpeg&&!s.ffmpeg.found?'ffmpeg was not found. Streaming and recording need ffmpeg.exe: put it in the same folder as the program (download a "release essentials" build from gyan.dev), then restart the program.':'';
+  setText($('#ffwarn'),warn);
+  setText($('#ffwarn2'),warn?'ffmpeg was not found, so RTMP / SRT stream inputs cannot start. Put ffmpeg.exe in the same folder as the program and restart it.':'');
+  const ae=document.activeElement,editing=!!(ae&&($('#output').contains(ae)||$('#inputs').contains(ae))&&ae.matches('input,select'));
+  for(const mx of s.mixes){
+    const m=mx.id,st=mx.stream; if(!st)continue;
+    const k=JSON.stringify([st.url,st.encoder,st.bitrateKbps,st.height,st.keyintSec,st.audioKbps,st.hasKey]);
+    if(k!==strKey.out[m]&&!editing){strKey.out[m]=k;
+      $(`#so${m}url`).value=st.url;$(`#so${m}enc`).value=st.encoder;$(`#so${m}br`).value=st.bitrateKbps;$(`#so${m}h`).value=String(st.height);
+      $(`#so${m}ki`).value=st.keyintSec;$(`#so${m}ab`).value=st.audioKbps;$(`#so${m}key`).placeholder=st.hasKey?'(saved - type to replace)':'';}
+    const live=['starting','live'].includes(st.state);
+    setText($(`#so${m}go`),live?'Stop streaming':'Start streaming');$(`#so${m}go`).classList.toggle('auto',!live);$(`#so${m}go`).classList.toggle('cut',live);
+    let t=STATE_TXT[st.state]||st.state; if(st.state==='live'&&st.kbps>0)t+=' - '+Math.round(st.kbps)+' kbit/s'; const em=st.error||strMsg.out[m]; if(em&&!live)t+=' - '+em; else if(st.error)t+=' - '+st.error;
+    setText($(`#so${m}st`),t);
+  }
+  for(const mx of s.mixes){
+    const m=mx.id,rc=mx.record; if(!rc)continue;
+    const k=JSON.stringify([rc.folder,rc.defaultFolder,rc.format,rc.encoder,rc.bitrateKbps,rc.audioKbps]);
+    if(k!==strKey.rec[m]&&!editing){strKey.rec[m]=k;
+      $(`#ro${m}dir`).value=rc.folder;$(`#ro${m}dir`).placeholder=rc.defaultFolder;$(`#ro${m}fmt`).value=rc.format;
+      $(`#ro${m}enc`).value=rc.encoder;$(`#ro${m}br`).value=rc.bitrateKbps;$(`#ro${m}ab`).value=rc.audioKbps;}
+    const on=rc.active;
+    setText($(`#ro${m}go`),on?'Stop recording':'Start recording');$(`#ro${m}go`).classList.toggle('auto',!on);$(`#ro${m}go`).classList.toggle('cut',on);
+    let t=on?(rc.state==='live'?'RECORDING '+hms(rc.seconds):'Starting...')+' - '+baseName(rc.file):(rc.file?'Last file: '+baseName(rc.file):'Not recording');
+    const em=rc.error||strMsg.rec[m]; if(em)t+=' - '+em;
+    setText($(`#ro${m}st`),t);
+  }
+  for(const inp of s.inputs){
+    const i=inp.slot,r=inp.rtmp; if(!r)continue;
+    const k=JSON.stringify([r.mode,r.port,r.path,r.url,r.width,r.height,r.fps,r.audio]);
+    if(k!==strKey.inp[i]&&!editing){strKey.inp[i]=k;
+      $(`#si${i}mode`).value=r.mode;$(`#si${i}port`).value=r.port;$(`#si${i}path`).value=r.path;$(`#si${i}url`).value=r.url;
+      const sz=r.width+'x'+r.height;if(![...$(`#si${i}size`).options].some(o=>o.value===sz))$(`#si${i}size`).add(new Option(r.width+' x '+r.height,sz));
+      $(`#si${i}size`).value=sz;$(`#si${i}fps`).value=String(r.fps);$(`#si${i}aud`).checked=r.audio;
+      $(`#si${i}l`).classList.toggle('hide',r.mode!=='listen');$(`#si${i}p`).classList.toggle('hide',r.mode==='listen');}
+    setText($(`#si${i}go`),r.active?'Stop':'Start');$(`#si${i}go`).classList.toggle('auto',!r.active);$(`#si${i}go`).classList.toggle('cut',r.active);
+    let t=r.active?(r.state==='live'?'LIVE':'Waiting for the stream'):'';
+    if(r.active&&r.mode==='listen'&&r.state!=='live')t+=' at rtmp://'+location.hostname+':'+r.port+'/'+r.path;
+    const em=r.error||strMsg.inp[i]; if(em)t+=(t?' - ':'')+em;
+    setText($(`#si${i}st`),t);
+  }
+  const sp=s.spout||{available:false,senders:[]};
+  const wantSp=s.inputs.some(i=>(uiType[i.slot]||lastType[i.slot])==='spout');
+  setText($('#spwarn'),sp.available||!wantSp?'':'This build has no Spout support. Rebuild with -DSPOUT_SDK_DIR=<the Spout2 folder> (see the README).');
+  const dl=$('#spsenders'),sk=JSON.stringify(sp.senders);
+  if(dl.dataset.k!==sk){dl.dataset.k=sk;dl.innerHTML='';for(const n of sp.senders)dl.appendChild(new Option(n,n));}
+  for(const inp of s.inputs){
+    const i=inp.slot,r=inp.spout; if(!r)continue;
+    const k=JSON.stringify([r.name,r.alpha,r.flip]);
+    if(k!==strKey.sp[i]&&!editing){strKey.sp[i]=k;$(`#sp${i}name`).value=r.name;$(`#sp${i}alpha`).checked=r.alpha;$(`#sp${i}flip`).checked=r.flip;}
+    setText($(`#sp${i}go`),r.active?'Stop':'Start');$(`#sp${i}go`).classList.toggle('auto',!r.active);$(`#sp${i}go`).classList.toggle('cut',r.active);
+    let t=r.active?(r.state==='live'?'LIVE':r.state==='error'?'Problem':'Waiting for the sender'):'';
+    const em=r.error||strMsg.sp[i]; if(em)t+=(t?' - ':'')+em;
+    setText($(`#sp${i}st`),t);
+  }
+}
+buildStream();
+
 // ---- tabs
-const TABS=[['t-mix','mixes'],['t-aud','audio'],['t-set','settings'],['t-out','output']];
-for(const [t,sec] of TABS)
-  $('#'+t).onclick=()=>{for(const [t2,s2] of TABS){$('#'+t2).classList.toggle('sel',t2===t);$('#'+s2).classList.toggle('hide',s2!==sec);}};
+const TABS=[['t-mix','mixes'],['t-aud','audio'],['t-in','inputs'],['t-out','output'],['t-gfx','graphics']];
+function showTab(sec){for(const [t2,s2] of TABS){$('#'+t2).classList.toggle('sel',s2===sec);$('#'+s2).classList.toggle('hide',s2!==sec);}}
+for(const [t,sec] of TABS) $('#'+t).onclick=()=>{showTab(sec);history.replaceState(null,'','#'+sec);};
+if(TABS.some(([,s2])=>'#'+s2===location.hash))showTab(location.hash.slice(1));  // a refresh stays on the same tab
 
 // ---- polling
 function swap(img,url){const n=new Image();n.onload=()=>{img.src=n.src};n.src=url+'?t='+Date.now();}
@@ -392,7 +770,7 @@ async function tick(){try{render(await api('state'));}catch(e){$('#conn').classN
 setInterval(tick,300);tick().then(loadGraphics);
 setInterval(()=>{ if(!S)return;
   if(!$('#mixes').classList.contains('hide')) for(const m of [1,2]){swap($(`#m${m}pgm`),`/api/thumb/pgm/${m}`);swap($(`#m${m}pvw`),`/api/thumb/pvw/${m}`);}
-  else if(!$('#settings').classList.contains('hide')) for(let i=1;i<=8;i++){const el=$('#th'+i);if(el)swap(el,`/api/thumb/in/${i}`);}
+  else if(!$('#inputs').classList.contains('hide')) for(let i=1;i<=8;i++){const el=$('#th'+i);if(el)swap(el,`/api/thumb/in/${i}`);}
 },300);
 </script>
 </body>

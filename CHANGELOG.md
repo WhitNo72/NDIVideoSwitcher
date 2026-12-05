@@ -1,0 +1,68 @@
+# Changelog
+
+All notable changes to Mini Switcher are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [semantic versioning](https://semver.org/).
+
+## [2.0.0] - 2026-12-05
+
+### Added
+
+- **Recording**: each mix can be recorded to a file (mp4, mov or mkv) with its own folder, encoder (x264, NVENC, Quick Sync, AMF) and video and audio bitrates. Files are written in fragments, so they stay playable if the PC loses power. Each mix on the Switcher tab has a REC button that shows the running time. API: `POST /api/mix/{m}/record`.
+- **NDI output on/off per mix**: a mix that is only needed on DeckLink, in a stream or in a recording no longer has to be sent over NDI. Switching takes effect at once without restarting the mix. API: `"ndi"` in `POST /api/output`.
+- **RTMP / SRT streaming out**: each mix can be streamed to YouTube, Facebook, Twitch or any RTMP / SRT server. It has its own encoder, bitrate, output height, keyframe interval and audio bitrate, and the stream key is stored and never shown again. API: `POST /api/mix/{m}/stream`.
+- **RTMP / SRT stream inputs**: any input slot can listen for an encoder (OBS, a phone, a hardware encoder) or pull from a server, with or without its sound. API: `POST /api/input/{slot}/rtmp`.
+- **Spout inputs** for video from other programs on the same PC, such as Resolume, TouchDesigner or OBS with the Spout plugin. Alpha and flip are options. This needs a build with `-DSPOUT_SDK_DIR`. API: `POST /api/input/{slot}/spout`.
+- **USB camera and capture device inputs** (webcams, HDMI-to-USB dongles, Cam Link):
+  - Format can be chosen or left automatic.
+  - Optional sound device.
+  - Live mirror (left-right flip).
+  - Reconnects automatically after being unplugged.
+  - API: `POST /api/input/{slot}/usb`.
+- **External audio inputs**: four EXT strips that take sound from any Windows recording device, such as Dante Virtual Soundcard (WDM), a desk's USB audio, an audio interface or line-in.
+  - Each strip has channel or pair select, fader, balance, mute, delay and per-mix routes.
+  - "afv follows" ties a strip to a video input.
+  - API: `POST /api/ext/{n}`.
+- **Manual NDI discovery**: extra IP addresses and NDI groups, for devices on other subnets or networks that block automatic discovery. API: `POST /api/discovery`.
+- `--ffmpeg PATH` command-line option, for when ffmpeg.exe is not next to the program.
+- `--decklink-preroll N` command-line option (2 to 6 frames) to trade DeckLink output delay against safety.
+- Companion module:
+  - Actions for recording, NDI output, streaming out, RTMP / SRT inputs, USB camera inputs and mirror, and EXT audio mute, fader and route.
+  - Matching feedbacks, variables and presets.
+
+### Changed
+
+- The web interface is organised into tabs, one per job:
+  - **Switcher**
+  - **Audio**
+  - **Inputs**: every source type, scaling, EXT audio devices and NDI discovery.
+  - **Outputs**: format, DeckLink card and NDI output per mix, streaming and recording.
+  - **Lower third**
+- The selected tab is kept in the address (for example `#output`), so it survives a reload and can be bookmarked.
+- Each input card has a single **Source** menu (none, NDI, USB camera, stream, Spout). Starting one source type takes the input over from another.
+- Lower latency and less processor time:
+  - The mix and NDI receive threads run under Windows multimedia scheduling (MMCSS).
+  - The process opts out of Windows 11 efficiency-mode throttling.
+  - Frame pacing uses a high-resolution timer instead of sleeping.
+  - Frame buffers are recycled instead of allocated for every frame.
+  - Tightly packed frames are copied in one pass.
+- The default DeckLink preroll is 3 frames (was 4), which takes one frame off the card's output delay.
+- The default audio jitter buffer is 60 ms (was 100 ms), and it can now go as low as 20 ms. A value saved in an existing settings file is kept.
+
+### Fixed
+
+- The NDI sender is flushed before it is destroyed, so restarting a mix no longer holds on to the last frame.
+
+## [1.0.0] - 2026-11-29
+
+First release.
+
+- 8 NDI inputs with video and stereo audio, and 2 independent mixes. Each mix has Program / Preview, CUT, AUTO (mix or wipe), fade to black and its own resolution, frame rate and DeckLink card.
+- GPU compositing (Direct3D 11) with fit, fill, stretch and blurred-background scaling per input.
+- Lower third: built-in text strap, PNG graphics or a video input. There is also a downstream key per mix.
+- Audio mixer:
+  - Follow-video, always-on and off routes.
+  - Channel select, lip-sync delay, per-mix limiter and drift-corrected resampling.
+- Multiview, web interface, REST API and a Bitfocus Companion module.
+- Windows installer built with `package.ps1`.
+
+[2.0.0]: ../../compare/V1.0.0...V2.0.0
+[1.0.0]: ../../releases/tag/V1.0.0
