@@ -3,6 +3,7 @@
 A small NDI video switcher in the spirit of the Vizrt Vizrt Mini S.
 
 - 8 NDI input slots (any NDI source on the network), video **and stereo audio**
+- **4 external audio inputs** from any Windows sound device (Dante Virtual Soundcard, USB desks, audio interfaces), with any channel or pair, and a route that can follow a chosen camera
 - **2 independent mix outputs**, each with Program / Preview, CUT, AUTO (dissolve or wipe), fade-to-black, and **its own resolution, frame rate and DeckLink card**
 - Each mix is published as an **NDI source** (`MINIS MIX 1`, `MINIS MIX 2`, video + audio) and can also drive a **Blackmagic DeckLink Mini Monitor** with embedded audio (mix 1 on device 0, mix 2 on device 1)
 - **Lower third**: the built-in two-line text strap, your own **PNG graphics** (with transparency), or **any video input** (for example an NDI graphics feed with alpha). Each mix shows or hides it independently with a slide/fade animation
@@ -67,6 +68,19 @@ The input meter is pre-fader, so you can see that a source is alive even when it
 **Channels:** `auto` duplicates mono, uses stereo as is, and downmixes 5.1/7.1 (LFE dropped). `1` or `2` picks a single channel for both sides, and `3-4`, `5-6`, `7-8` pick a channel pair from a multichannel NDI source.
 
 **Buffer:** the input jitter buffer (default 100 ms, adjustable). It is the latency the audio path adds on purpose so drift and bursty NDI audio never cause glitches.
+
+### External audio inputs (sound cards, Dante)
+
+Four **EXT** strips (purple, between the inputs and the mix masters) take sound from any recording device in Windows, without a video input: **Dante Virtual Soundcard**, a mixing desk's USB audio, an audio interface or line-in. Set them up in the **External audio inputs** panel under the console:
+
+- **Device**: any active recording device. Choose `(off)` to close it. The device is remembered by its Windows id and its name, so a USB device that is plugged back in (or a reinstalled Dante Virtual Soundcard) is found again, and one that disappears or restarts is reopened by itself.
+- **Channels** (the menu at the top of the strip): a pair (`Ch 1-2`, `Ch 3-4`, ...) or a single channel in mono on both sides (`Ch 5 (mono)`). The menu lists every channel the device offers, up to 64.
+- **Route**: `on` (the default) and `off` work as for the inputs. `afv` follows the video input chosen under **afv follows**: the sound is heard while that input is on program, crossfaded during a transition, and while it is the key or lower-third source. For example, put the lectern radio mic on an EXT strip and make it follow the lectern camera.
+- Fader, balance, mute and delay work as on the input strips. Use the delay to line the sound up with the video; sound from a desk usually arrives before the picture.
+
+**Dante Virtual Soundcard:** in Dante Virtual Soundcard's settings choose **WDM** as the audio interface (this program uses Windows audio, not ASIO), set the channel count, and start it. Its receive channels then appear in the device list. Run the Dante network at 48 kHz (other rates work, but are resampled). In Dante Controller, route the desk's channels to the PC's Dante Virtual Soundcard receive channels, then pick those channels on the strip. If the channel count shown is lower than you set in DVS, open Windows **Sound settings > More sound settings > Recording**, select the DVS device, open **Properties > Advanced** and choose the format with the channels you need.
+
+Windows has to allow desktop programs to use recording devices: **Settings > Privacy & security > Microphone > Let desktop apps access your microphone** must be on, or the strip reports that access was refused. A device held by another program in **exclusive mode** cannot be opened at the same time. Like NDI audio, external audio goes through the input buffer, so its clock may drift from the output's without clicks or dropouts.
 
 
 ## Build From Source

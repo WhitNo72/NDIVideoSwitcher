@@ -19,6 +19,7 @@
 #include "ndi_io.h"
 #include "stream.h"
 #include "spout_in.h"
+#include "audio_in.h"
 
 struct SwitcherConfig {
   std::array<Format, kMixes> fmt;  // output format of each mix
@@ -80,6 +81,10 @@ class Switcher {
   bool setRtmpIn(int slot, const nlohmann::json& j, std::string& err);
   // Spout (Windows GPU texture sharing) into an input slot. {"action":"start"|"stop", "name", "alpha", "flip"}.
   bool setSpoutIn(int slot, const nlohmann::json& j, std::string& err);
+  // External audio input (sound card / Dante Virtual Soundcard) 1..kExtAudio. Any subset of
+  // {"label", "device" (endpoint id, "" = off), "deviceName", "chans":"1-2"|"3", "gain", "pan", "mute",
+  //  "delayMs", "route":{"1":"afv|on|off","2":...}, "follow": 0..kSlots (the input whose video afv follows)}.
+  bool setExtAudio(int ext, const nlohmann::json& j);
 
  private:
   using Clock = std::chrono::steady_clock;
@@ -100,6 +105,19 @@ class Switcher {
     SpoutSettings spoutCfg;
     bool spoutWanted = false;
     std::unique_ptr<SpoutReceiver> spoutIn;  // also after rx
+  };
+  struct ExtAudio {  // an audio-only strip fed by a sound device
+    std::string label;
+    std::string device, deviceName;    // endpoint id and its name ("" = off); guarded by extMu_
+    std::atomic<int> chL{0}, chR{1};   // 0-based device channels used for left / right
+    std::atomic<float> gain{1.f};
+    std::atomic<float> pan{0.f};
+    std::atomic<bool> mute{false};
+    std::atomic<int> delayMs{0};
+    std::array<std::atomic<int>, kMixes> route;  // 0 follow video (of `follow`), 1 always on, 2 off
+    std::atomic<int> follow{0};                  // input slot whose video "afv" follows, 0 = none
+    AudioRing ring;
+    std::unique_ptr<AudioCapture> cap;  // declared after ring: stops writing into it before the ring goes
   };
   struct Mix {
     std::mutex m;
@@ -140,6 +158,7 @@ class Switcher {
   nlohmann::json streamJson(Mix& mx);
   nlohmann::json rtmpJson(Slot& s);
   nlohmann::json spoutJson(Slot& s);
+  void openExt(ExtAudio& x);  // starts, restarts or stops its capture to match x.device (caller holds extMu_)
   FramePtr inputFrame(int input);
   void mixLoop(int m);
   void signalTick(int m);
@@ -176,4 +195,7 @@ class Switcher {
   std::string ffmpeg_;    // located ffmpeg, "" if none
   std::mutex rtmpMu_;     // guards the slots' rtmp fields
   std::array<std::atomic<float>, kSlots> inPeakL, inPeakR;
+  std::array<ExtAudio, kExtAudio> ext_;  // declared last: their capture threads stop first
+  std::mutex extMu_;                     // guards ext_[].label / device / deviceName / cap
+  std::array<std::atomic<float>, kExtAudio> extPeakL, extPeakR;
 };

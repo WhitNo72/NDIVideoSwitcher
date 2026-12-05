@@ -96,6 +96,20 @@ static int chanFromName(const std::string& n) {
     if (n == kChanNames[i]) return i;
   return 0;
 }
+// External audio channel choice, 1-based text: "3" = channel 3 on both sides, "3-4" = a stereo pair.
+static std::string extChansText(int l, int r) {
+  return l == r ? std::to_string(l + 1) : std::to_string(l + 1) + "-" + std::to_string(r + 1);
+}
+static bool extChansFrom(const std::string& t, int& l, int& r) {
+  int a = 0, b = 0;
+  const int n = std::sscanf(t.c_str(), "%d-%d", &a, &b);
+  if (n < 1 || a < 1 || a > 64) return false;
+  if (n == 1) b = a;
+  if (b < 1 || b > 64) return false;
+  l = a - 1;
+  r = b - 1;
+  return true;
+}
 
 // ----------------------------------------------------------------- Switcher
 Switcher::Switcher(const SwitcherConfig& cfg)
@@ -107,6 +121,12 @@ Switcher::Switcher(const SwitcherConfig& cfg)
     for (auto& r : slots_[i].route) r = 0;
     inPeakL[i] = 0.f;
     inPeakR[i] = 0.f;
+  }
+  for (int e = 0; e < kExtAudio; e++) {
+    ext_[e].label = "Ext " + std::to_string(e + 1);
+    for (auto& r : ext_[e].route) r = 1;  // a desk feed is usually wanted all the time
+    extPeakL[e] = 0.f;
+    extPeakR[e] = 0.f;
   }
   load();
   ffmpeg_ = locateFfmpeg(cfg_.ffmpegPath);
@@ -211,6 +231,60 @@ void Switcher::start() {
       go["action"] = "start";
       if (!setSpoutIn(i + 1, go, e)) std::fprintf(stderr, "[spout] input %d did not start: %s\n", i + 1, e.c_str());
     }
+  {  // external audio inputs that have a device
+    std::lock_guard<std::mutex> l(extMu_);
+    for (auto& x : ext_) openExt(x);
+  }
+}
+
+void Switcher::openExt(ExtAudio& x) {
+  if (x.device.empty() && x.deviceName.empty()) {
+    x.cap.reset();
+    return;
+  }
+  if (!x.cap) x.cap = std::make_unique<AudioCapture>(x.ring);
+  x.cap->start(x.device, x.deviceName, x.chL.load(), x.chR.load());
+}
+
+bool Switcher::setExtAudio(int e, const json& j) {
+  if (e < 1 || e > kExtAudio) return false;
+  ExtAudio& x = ext_[e - 1];
+  if (j.contains("gain")) x.gain = std::clamp(j["gain"].get<float>(), 0.f, 4.f);
+  if (j.contains("pan")) x.pan = std::clamp(j["pan"].get<float>(), -1.f, 1.f);
+  if (j.contains("mute")) {
+    const auto& v = j["mute"];
+    x.mute = v.is_string() ? !x.mute.load() : v.get<bool>();
+  }
+  if (j.contains("delayMs")) x.delayMs = std::clamp(j["delayMs"].get<int>(), 0, 500);
+  if (j.contains("follow")) x.follow = std::clamp(j["follow"].get<int>(), 0, kSlots);
+  if (j.contains("route") && j["route"].is_object())
+    for (int m = 0; m < kMixes; m++) {
+      const std::string k = std::to_string(m + 1);
+      if (j["route"].contains(k)) x.route[m] = routeFromName(j["route"][k].get<std::string>());
+    }
+  {
+    std::lock_guard<std::mutex> l(extMu_);
+    if (j.contains("label") && j["label"].is_string()) x.label = j["label"].get<std::string>().substr(0, 40);
+    if (j.contains("chans") && j["chans"].is_string()) {
+      int a, b;
+      if (extChansFrom(j["chans"].get<std::string>(), a, b)) {
+        x.chL = a;
+        x.chR = b;
+        if (x.cap) x.cap->setChannels(a, b);
+      }
+    }
+    if (j.contains("device") && j["device"].is_string()) {
+      x.device = j["device"].get<std::string>();
+      x.deviceName.clear();
+      if (j.contains("deviceName") && j["deviceName"].is_string()) x.deviceName = j["deviceName"].get<std::string>();
+      for (const auto& d : audioCaptureDevices())  // remember its name too, to find it again if its id changes
+        if (d.id == x.device) x.deviceName = d.name;
+      if (x.device.empty()) x.deviceName.clear();
+      openExt(x);
+    }
+  }
+  save();
+  return true;
 }
 
 bool Switcher::setOutput(const json& j) {
@@ -341,7 +415,8 @@ void Switcher::mixLoop(int m) {
   std::vector<float> L, R, tl, tr;
   DelayLine delay;
   Limiter lim;
-  float lastSl[kSlots] = {}, lastSr[kSlots] = {}, lastRg[kSlots] = {}, lastMaster = 1.f;
+  constexpr int kStrips = kSlots + kExtAudio;  // the video inputs, then the external audio inputs
+  float lastSl[kStrips] = {}, lastSr[kStrips] = {}, lastRg[kStrips] = {}, lastMaster = 1.f;
 
   while (mx.run) {
     // ---- pacing: the DeckLink card's frame clock if there is one, else a timer
@@ -464,34 +539,31 @@ void Switcher::mixLoop(int m) {
         eV = std::sin(a);
       }
 
-      for (int i = 0; i < kSlots; i++) {
-        Slot& s = slots_[i];
-        const int input = i + 1;
-        // always read, even when unrouted, so the cursor stays current and the meter works
-        s.rx.audio().read(m, n, (latMs + s.delayMs.load()) * (kAudioRate / 1000), tl.data(), tr.data());
-        if (m == 0) {  // input meters (pre-fader), updated by mix 1's pass
-          float pl = 0.f, pr = 0.f;
-          for (int k = 0; k < n; k++) {
-            pl = std::max(pl, std::fabs(tl[k]));
-            pr = std::max(pr, std::fabs(tr[k]));
-          }
-          inPeakL[i] = std::max(pl, inPeakL[i].load() * 0.9f);
-          inPeakR[i] = std::max(pr, inPeakR[i].load() * 0.9f);
+      // follow video: program, preview while transitioning, key source while the key is up, LT input while shown
+      auto afvLevel = [&](int input) {
+        float rg = 0.f;
+        if (input <= 0) return rg;
+        if (input == pgm) rg = std::max(rg, eP);
+        if (act && input == pvw) rg = std::max(rg, eV);
+        if (input == dskIn) rg = std::max(rg, dskL);
+        if (ltIn > 0 && input == ltIn) rg = std::max(rg, std::min(ltL, 1.f));
+        return rg;
+      };
+      auto peak = [&](std::atomic<float>& pkL, std::atomic<float>& pkR) {  // pre-fader meter, mix 1's pass
+        float pl = 0.f, pr = 0.f;
+        for (int k = 0; k < n; k++) {
+          pl = std::max(pl, std::fabs(tl[k]));
+          pr = std::max(pr, std::fabs(tr[k]));
         }
-        const float f = s.mute.load() ? 0.f : s.gain.load();
-        const float pan = s.pan.load();
+        pkL = std::max(pl, pkL.load() * 0.9f);
+        pkR = std::max(pr, pkR.load() * 0.9f);
+      };
+      // fader + balance + route level of strip `i`, ramped from the last block's values, added into L/R
+      auto add = [&](int i, bool mute, float gain, float pan, int route, int afvInput) {
+        const float f = mute ? 0.f : gain;
         const float sl = f * (pan > 0.f ? 1.f - pan : 1.f);
         const float sr = f * (pan < 0.f ? 1.f + pan : 1.f);
-        float rg = 0.f;
-        switch (s.route[m].load()) {
-          case 1: rg = 1.f; break;
-          case 2: rg = 0.f; break;
-          default:  // follow video: program, preview while transitioning, key source while the key is up
-            if (input == pgm) rg = std::max(rg, eP);
-            if (act && input == pvw) rg = std::max(rg, eV);
-            if (input == dskIn) rg = std::max(rg, dskL);
-            if (ltIn > 0 && input == ltIn) rg = std::max(rg, std::min(ltL, 1.f));
-        }
+        const float rg = route == 1 ? 1.f : route == 2 ? 0.f : afvLevel(afvInput);
         const float a0l = lastSl[i], a0r = lastSr[i], r0 = lastRg[i];
         const bool silentNow = (sl == 0.f && sr == 0.f) || rg == 0.f;
         const bool silentBefore = (a0l == 0.f && a0r == 0.f) || r0 == 0.f;
@@ -506,6 +578,20 @@ void Switcher::mixLoop(int m) {
         lastSl[i] = sl;
         lastSr[i] = sr;
         lastRg[i] = rg;
+      };
+
+      for (int i = 0; i < kSlots; i++) {
+        Slot& s = slots_[i];
+        // always read, even when unrouted, so the cursor stays current and the meter works
+        s.rx.audio().read(m, n, (latMs + s.delayMs.load()) * (kAudioRate / 1000), tl.data(), tr.data());
+        if (m == 0) peak(inPeakL[i], inPeakR[i]);
+        add(i, s.mute.load(), s.gain.load(), s.pan.load(), s.route[m].load(), i + 1);
+      }
+      for (int e = 0; e < kExtAudio; e++) {  // external (sound card) inputs; afv follows the chosen video input
+        ExtAudio& x = ext_[e];
+        x.ring.read(m, n, (latMs + x.delayMs.load()) * (kAudioRate / 1000), tl.data(), tr.data());
+        if (m == 0) peak(extPeakL[e], extPeakR[e]);
+        add(kSlots + e, x.mute.load(), x.gain.load(), x.pan.load(), x.route[m].load(), x.follow.load());
       }
 
       const float master = vol * (1.f - std::min(ftbL, 1.f));
@@ -633,6 +719,8 @@ json Switcher::meters() {
   json j;
   j["inputs"] = json::array();
   for (int i = 0; i < kSlots; i++) j["inputs"].push_back(json::array({inPeakL[i].load(), inPeakR[i].load()}));
+  j["ext"] = json::array();
+  for (int e = 0; e < kExtAudio; e++) j["ext"].push_back(json::array({extPeakL[e].load(), extPeakR[e].load()}));
   j["mixes"] = json::array();
   for (int m = 0; m < kMixes; m++)
     j["mixes"].push_back(json::array({mixes_[m].peakL.load(), mixes_[m].peakR.load(), mixes_[m].grDb.load()}));
@@ -951,6 +1039,27 @@ json Switcher::state() {
   }
   j["ffmpeg"] = {{"found", !ffmpeg_.empty()}, {"path", ffmpeg_}};
   j["spout"] = {{"available", spoutAvailable()}, {"senders", spoutSenders()}};
+  j["audioDevices"] = json::array();
+  for (const auto& d : audioCaptureDevices())
+    j["audioDevices"].push_back({{"id", d.id}, {"name", d.name}, {"channels", d.channels}, {"rate", d.rate}});
+  j["ext"] = json::array();
+  {
+    std::lock_guard<std::mutex> l(extMu_);
+    for (int e = 0; e < kExtAudio; e++) {
+      ExtAudio& x = ext_[e];
+      StreamStatus st;
+      if (x.cap) st = x.cap->status();
+      const auto rs = x.ring.stats();
+      json route = json::object();
+      for (int m = 0; m < kMixes; m++) route[std::to_string(m + 1)] = kRouteNames[x.route[m].load()];
+      j["ext"].push_back({{"id", e + 1}, {"label", x.label}, {"device", x.device}, {"deviceName", x.deviceName},
+                          {"chans", extChansText(x.chL.load(), x.chR.load())}, {"gain", x.gain.load()},
+                          {"pan", x.pan.load()}, {"mute", x.mute.load()}, {"delayMs", x.delayMs.load()},
+                          {"route", route}, {"follow", x.follow.load()}, {"state", st.state}, {"error", st.error},
+                          {"channels", x.cap ? x.cap->deviceChannels() : 0},
+                          {"rate", x.cap ? x.cap->deviceRate() : 0}, {"underruns", rs.under}});
+    }
+  }
   j["mixes"] = json::array();
   for (int m = 0; m < kMixes; m++) {
     Mix& mx = mixes_[m];
@@ -1059,6 +1168,16 @@ void Switcher::save() {
                           {"rtmp", rtmpSettingsJson(s.rtmpCfg)}, {"rtmpActive", s.rtmpWanted},
                           {"spout", json{{"name", s.spoutCfg.name}, {"alpha", s.spoutCfg.alpha}, {"flip", s.spoutCfg.flip}}},
                           {"spoutActive", s.spoutWanted}});
+  j["ext"] = json::array();
+  {
+    std::lock_guard<std::mutex> el(extMu_);
+    for (auto& x : ext_)
+      j["ext"].push_back({{"label", x.label}, {"device", x.device}, {"deviceName", x.deviceName},
+                          {"chans", extChansText(x.chL.load(), x.chR.load())}, {"gain", x.gain.load()},
+                          {"pan", x.pan.load()}, {"mute", x.mute.load()}, {"delayMs", x.delayMs.load()},
+                          {"route", json::array({kRouteNames[x.route[0].load()], kRouteNames[x.route[1].load()]})},
+                          {"follow", x.follow.load()}});
+  }
   j["mixes"] = json::array();
   for (auto& m : mixes_) {
     std::lock_guard<std::mutex> ml(m.m);
@@ -1106,6 +1225,27 @@ void Switcher::load() {
         if (j["slots"][i].contains("route"))
           for (int m = 0; m < kMixes && m < (int)j["slots"][i]["route"].size(); m++)
             slots_[i].route[m] = routeFromName(j["slots"][i]["route"][m].get<std::string>());
+      }
+    if (j.contains("ext") && j["ext"].is_array())
+      for (size_t e = 0; e < j["ext"].size() && e < (size_t)kExtAudio; e++) {
+        const json& o = j["ext"][e];
+        ExtAudio& x = ext_[e];
+        x.label = o.value("label", x.label);
+        x.device = o.value("device", std::string());
+        x.deviceName = o.value("deviceName", std::string());
+        int a, b;
+        if (extChansFrom(o.value("chans", std::string("1-2")), a, b)) {
+          x.chL = a;
+          x.chR = b;
+        }
+        x.gain = std::clamp(o.value("gain", 1.0f), 0.f, 4.f);
+        x.pan = std::clamp(o.value("pan", 0.0f), -1.f, 1.f);
+        x.mute = o.value("mute", false);
+        x.delayMs = std::clamp(o.value("delayMs", 0), 0, 500);
+        x.follow = std::clamp(o.value("follow", 0), 0, kSlots);
+        if (o.contains("route"))
+          for (int m = 0; m < kMixes && m < (int)o["route"].size(); m++)
+            x.route[m] = routeFromName(o["route"][m].get<std::string>());
       }
     if (j.contains("mixes"))
       for (size_t i = 0; i < j["mixes"].size() && i < (size_t)kMixes; i++) {

@@ -8,6 +8,7 @@
 
 constexpr int kSlots = 8;        // NDI input slots
 constexpr int kMixes = 2;        // mix outputs
+constexpr int kExtAudio = 4;     // external (sound card) audio inputs
 constexpr int kAudioRate = 48000;
 
 inline uint64_t nextFrameId() {

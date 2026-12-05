@@ -46,6 +46,7 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
 .console{display:flex;gap:8px;overflow-x:auto;padding-bottom:8px}
 .strip{background:#151a20;border:1px solid var(--line);border-radius:8px;padding:8px;width:108px;flex:0 0 auto;display:flex;flex-direction:column;gap:6px;align-items:center;font-size:12px}
 .strip.mst{width:128px;border-color:var(--acc)}
+.strip.ext{border-color:#6e56cf}
 .strip .nm{font-weight:600;max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .strip select{width:92px;font-size:11px;padding:3px}
 .strip input[type=number]{width:54px;padding:3px}
@@ -117,6 +118,11 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
       <div class="row"><span class="lbl">Buffer</span>
         <select id="alat"><option value="30">30 ms</option><option value="60">60 ms</option><option value="100">100 ms</option><option value="150">150 ms</option><option value="250">250 ms</option><option value="400">400 ms</option></select>
         <span class="sub" style="margin:0">Input jitter buffer (adds latency). Raise it if an input reports underruns.</span></div>
+    </div>
+    <div class="panel" style="margin-top:14px">
+      <h2>External audio inputs (sound cards, Dante)</h2>
+      <div class="sub">The <b>EXT</b> strips take sound from any recording device in Windows: Dante Virtual Soundcard, a desk's USB audio, an audio interface or line-in. Choose the device and the channel (or pair) to use; the strip's channel menu lists every channel the device has. Their routes work like the inputs': <b>on</b> is always mixed in, <b>off</b> never, and <b>afv</b> follows the video input you choose under <i>afv follows</i> (for example a lectern mic that is only heard while the lectern camera is on air). For Dante Virtual Soundcard, set it to <b>WDM</b> (not ASIO) in Dante Virtual Soundcard's settings and run it at 48 kHz. A device that is unplugged or restarts is picked up again by itself. Use the delay to line the sound up with the video.</div>
+      <div id="extcfg"></div>
     </div>
   </section>
   <section id="output" class="hide">
@@ -289,6 +295,7 @@ $('#lt1').onclick=()=>api('mix/1/lt',{}).then(render);
 $('#lt2').onclick=()=>api('mix/2/lt',{}).then(render);
 
 // ---- audio console
+const EXTS=4;  // external (sound card) audio inputs
 const ROUTES=['afv','on','off'], CHANS=['auto','1','2','3-4','5-6','7-8'], hold={};
 const dbOf=v=>v>1e-5?20*Math.log10(v):-120;
 const posToGain=p=>p<=0.001?0:Math.pow(10,(-60+p*70)/20);          // fader: -60..+10 dB, bottom = off
@@ -310,6 +317,17 @@ function buildConsole(){
    <div class="rt">M2<select id="s${i}r2">${opts(ROUTES)}</select></div>
    <div class="rt">Delay<input type="number" id="s${i}d" min="0" max="500" step="5">ms</div>
    <div class="sub" id="s${i}u" style="margin:0"></div></div>`;
+  for(let e=1;e<=EXTS;e++) h+=`<div class="strip ext" id="e${e}"><div class="nm" id="e${e}n">Ext ${e}</div>
+   <select id="e${e}c" title="Which channel(s) of the sound device to use"></select>
+   <div class="mtr"><div class="m"><i id="e${e}ml"></i><b id="e${e}pl"></b></div><div class="m"><i id="e${e}mr"></i><b id="e${e}pr"></b></div>
+   <input type="range" class="fader" id="e${e}f" min="0" max="1" step="0.002"></div>
+   <div class="db" id="e${e}db">0.0 dB</div>
+   <input type="range" id="e${e}p" min="-1" max="1" step="0.05" style="width:92px" title="Balance">
+   <button class="btn sm" id="e${e}m">MUTE</button>
+   <div class="rt">M1<select id="e${e}r1">${opts(ROUTES)}</select></div>
+   <div class="rt">M2<select id="e${e}r2">${opts(ROUTES)}</select></div>
+   <div class="rt">Delay<input type="number" id="e${e}d" min="0" max="500" step="5">ms</div>
+   <div class="sub" id="e${e}u" style="margin:0"></div></div>`;
   for(const m of [1,2]) h+=`<div class="strip mst" id="x${m}"><div class="nm">Mix ${m}</div>
    <div class="mtr"><div class="m"><i id="x${m}ml"></i><b id="x${m}pl"></b></div><div class="m"><i id="x${m}mr"></i><b id="x${m}pr"></b></div>
    <input type="range" class="fader" id="x${m}f" min="0" max="1" step="0.002"></div>
@@ -330,6 +348,30 @@ function buildConsole(){
     $(`#s${i}d`).onchange=e=>send({delayMs:+e.target.value});
     for(const m of [1,2]) $(`#s${i}r${m}`).onchange=e=>send({route:{[m]:e.target.value}});
   }
+  for(let e=1;e<=EXTS;e++){
+    const send=o=>api('ext/'+e,o).then(render);
+    const tg=throttle(g=>api('ext/'+e,{gain:g}),60), tp=throttle(p=>api('ext/'+e,{pan:p}),60);
+    $(`#e${e}f`).oninput=ev=>{const g=posToGain(+ev.target.value);$(`#e${e}db`).textContent=fmtDb(g);tg(g);};
+    $(`#e${e}p`).oninput=ev=>tp(+ev.target.value);
+    $(`#e${e}p`).ondblclick=ev=>{ev.target.value=0;send({pan:0});};
+    $(`#e${e}m`).onclick=()=>send({mute:'toggle'});
+    $(`#e${e}c`).onchange=ev=>send({chans:ev.target.value});
+    $(`#e${e}d`).onchange=ev=>send({delayMs:+ev.target.value});
+    for(const m of [1,2]) $(`#e${e}r${m}`).onchange=ev=>send({route:{[m]:ev.target.value}});
+  }
+  let c='';
+  for(let e=1;e<=EXTS;e++) c+=`<div class="row" style="border-top:1px solid var(--line);padding-top:10px;align-items:center">
+    <b style="min-width:50px">Ext ${e}</b>
+    <input type="text" id="ec${e}lbl" style="width:130px" maxlength="40" placeholder="Name">
+    <select id="ec${e}dev" style="width:300px"></select>
+    <span class="sub" style="margin:0">afv follows</span><select id="ec${e}fol"></select>
+    <span id="ec${e}st" class="sub" style="margin:0"></span></div>`;
+  $('#extcfg').innerHTML=c;
+  for(let e=1;e<=EXTS;e++){
+    $(`#ec${e}lbl`).onchange=ev=>api('ext/'+e,{label:ev.target.value.trim()||`Ext ${e}`}).then(render);
+    $(`#ec${e}dev`).onchange=ev=>{const o=ev.target.selectedOptions[0];api('ext/'+e,{device:ev.target.value,deviceName:o?o.dataset.name||'':''}).then(render);};
+    $(`#ec${e}fol`).onchange=ev=>api('ext/'+e,{follow:+ev.target.value}).then(render);
+  }
   for(const m of [1,2]){
     const tv=throttle(g=>api(`mix/${m}/audio`,{volume:g}),60);
     $(`#x${m}f`).oninput=e=>{const g=posToGain(+e.target.value);$(`#x${m}db`).textContent=fmtDb(g);tv(g);};
@@ -348,6 +390,7 @@ function renderAudio(s){
     for(const m of [1,2])setIf($(`#s${i}r${m}`),inp.route[m]);
     $(`#s${i}u`).textContent=inp.underruns?`${inp.underruns} underruns`:'';
   });
+  renderExt(s);
   s.mixes.forEach(mx=>{const m=mx.id;
     setIf($(`#x${m}f`),gainToPos(mx.volume));
     if(document.activeElement!==$(`#x${m}f`))$(`#x${m}db`).textContent=fmtDb(mx.volume);
@@ -355,6 +398,42 @@ function renderAudio(s){
     $(`#x${m}g`).textContent=mx.cardUnderruns?`card: ${mx.cardUnderruns} underruns`:'';
   });
   setIf($('#alat'),s.audioLatencyMs);
+}
+// channel menu for a device with n channels: the pairs first, then each channel on its own
+function chanOpts(n,cur){
+  n=Math.max(2,Math.min(64,n||2));const a=[];
+  for(let k=1;k<n;k+=2)a.push(`${k}-${k+1}`);
+  for(let k=1;k<=n;k++)a.push(String(k));
+  if(cur&&!a.includes(cur))a.push(cur);
+  return a.map(x=>`<option value="${x}">${x.includes('-')?'Ch '+x:'Ch '+x+' (mono)'}</option>`).join('');
+}
+const extKey={};
+function renderExt(s){
+  const devs=s.audioDevices||[];
+  (s.ext||[]).forEach(x=>{const e=x.id;
+    const dv=devs.find(d=>d.id===x.device)||devs.find(d=>x.deviceName&&d.name===x.deviceName);
+    const nCh=x.channels||(dv?dv.channels:2);
+    // rebuild the menus only when what they list changes, so an open menu is not reset under the mouse
+    const k=JSON.stringify([devs,x.device,x.deviceName,nCh,x.chans,s.inputs.map(i=>i.label)]);
+    if(k!==extKey[e]&&!$('#audio').contains(document.activeElement)){extKey[e]=k;
+      let o='<option value="">(off)</option>'+devs.map(d=>`<option value="${esc(d.id)}" data-name="${esc(d.name)}">${esc(d.name)} (${d.channels} ch, ${d.rate/1000} kHz)</option>`).join('');
+      if(x.device&&!dv)o+=`<option value="${esc(x.device)}" data-name="${esc(x.deviceName)}">${esc(x.deviceName||'Saved device')} (not connected)</option>`;
+      $(`#ec${e}dev`).innerHTML=o;$(`#ec${e}dev`).value=x.device;
+      $(`#e${e}c`).innerHTML=chanOpts(nCh,x.chans);
+      $(`#ec${e}fol`).innerHTML='<option value="0">(none)</option>'+s.inputs.map(i=>`<option value="${i.slot}">${i.slot}: ${esc(i.label)}</option>`).join('');
+    }
+    setIf($(`#ec${e}lbl`),x.label);setIf($(`#ec${e}fol`),String(x.follow));setIf($(`#e${e}c`),x.chans);
+    $(`#e${e}n`).textContent=x.label;
+    setIf($(`#e${e}f`),gainToPos(x.gain));
+    if(document.activeElement!==$(`#e${e}f`))$(`#e${e}db`).textContent=fmtDb(x.gain);
+    setIf($(`#e${e}p`),x.pan);setIf($(`#e${e}d`),x.delayMs);
+    $(`#e${e}m`).classList.toggle('lit',x.mute);
+    for(const m of [1,2])setIf($(`#e${e}r${m}`),x.route[m]);
+    $(`#e${e}u`).textContent=!x.device?'no device':x.state==='live'?(x.underruns?`${x.underruns} underruns`:''):x.state;
+    let t=!x.device?'':x.state==='live'?`LIVE, ${x.channels} ch at ${x.rate/1000} kHz`:x.state==='error'?'Problem':'Waiting for the device';
+    if(x.device&&x.error)t+=' - '+x.error;
+    setText($(`#ec${e}st`),t);
+  });
 }
 function meter(bar,pk,lin,key){
   const db=dbOf(lin),now=performance.now(),h=hold[key]||(hold[key]={v:-120,t:now});
@@ -365,6 +444,7 @@ function meter(bar,pk,lin,key){
 }
 function updateMeters(mt){
   mt.inputs.forEach((p,k)=>{const i=k+1;meter($(`#s${i}ml`),$(`#s${i}pl`),p[0],'i'+i+'l');meter($(`#s${i}mr`),$(`#s${i}pr`),p[1],'i'+i+'r');});
+  (mt.ext||[]).forEach((p,k)=>{const e=k+1;meter($(`#e${e}ml`),$(`#e${e}pl`),p[0],'e'+e+'l');meter($(`#e${e}mr`),$(`#e${e}pr`),p[1],'e'+e+'r');});
   mt.mixes.forEach((p,k)=>{const m=k+1;meter($(`#x${m}ml`),$(`#x${m}pl`),p[0],'x'+m+'l');meter($(`#x${m}mr`),$(`#x${m}pr`),p[1],'x'+m+'r');
     $(`#x${m}gr`).textContent=p[2]<-0.1?`limiter ${p[2].toFixed(1)} dB`:'';});
 }

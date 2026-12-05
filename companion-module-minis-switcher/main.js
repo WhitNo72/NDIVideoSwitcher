@@ -7,6 +7,8 @@ const INPUTS = [1, 2, 3, 4, 5, 6, 7, 8]
 const mixChoices = MIXES.map((id) => ({ id, label: `Mix ${id}` }))
 const inputChoices = [{ id: 0, label: 'Black' }, ...INPUTS.map((id) => ({ id, label: `Input ${id}` }))]
 const sourceChoices = inputChoices.filter((c) => c.id > 0)
+const EXTS = [1, 2, 3, 4] // external (sound card / Dante) audio inputs
+const extChoices = EXTS.map((id) => ({ id, label: `Ext ${id}` }))
 const onOff = [
 	{ id: 'toggle', label: 'Toggle' },
 	{ id: 'on', label: 'On' },
@@ -27,11 +29,12 @@ const WHITE = combineRgb(255, 255, 255)
 const BLACK = combineRgb(0, 0, 0)
 const GREY = combineRgb(37, 44, 54)
 
-const FEEDBACK_IDS = ['program', 'preview', 'transition_active', 'ftb', 'lt', 'dsk', 'mute', 'in_mute', 'route_is', 'input_connected', 'stream_live', 'rtmp_in_live', 'spout_in_live']
+const FEEDBACK_IDS = ['program', 'preview', 'transition_active', 'ftb', 'lt', 'dsk', 'mute', 'in_mute', 'route_is', 'input_connected', 'stream_live', 'rtmp_in_live', 'spout_in_live', 'ext_mute', 'ext_route_is']
 
 // Option fields. Dropdowns that pick a keyword (toggle/on/off, route mode, ...) opt out of expression mode.
 const mixOpt = () => ({ type: 'dropdown', id: 'mix', label: 'Mix', default: 1, choices: mixChoices })
 const inputOpt = (choices = inputChoices) => ({ type: 'dropdown', id: 'input', label: 'Input', default: 1, choices })
+const extOpt = () => ({ type: 'dropdown', id: 'ext', label: 'External audio input', default: 1, choices: extChoices })
 const stateOpt = () => ({
 	type: 'dropdown',
 	id: 'state',
@@ -149,6 +152,10 @@ export default class SwitcherInstance extends InstanceBase {
 			v[`input${i.slot}_rtmp`] = r && r.active ? (r.state === 'live' ? 'LIVE' : 'Waiting') : 'Off'
 			const sp = i.spout
 			v[`input${i.slot}_spout`] = sp && sp.active ? (sp.state === 'live' ? 'LIVE' : 'Waiting') : 'Off'
+		}
+		for (const x of s.ext ?? []) {
+			v[`ext${x.id}_label`] = x.label
+			v[`ext${x.id}_state`] = !x.device ? 'Off' : x.state === 'live' ? 'LIVE' : 'Waiting'
 		}
 		this.setVariableValues(v)
 		this.checkFeedbacks(...FEEDBACK_IDS)
@@ -304,6 +311,22 @@ export default class SwitcherInstance extends InstanceBase {
 				],
 				callback: async (a) =>
 					this.call(`input/${num(a.options.input)}`, { gain: num(a.options.db) <= -60 ? 0 : Math.pow(10, num(a.options.db) / 20) }),
+			},
+			ext_mute: {
+				name: 'External audio mute',
+				options: [extOpt(), stateOpt()],
+				callback: async (a) => this.call(`ext/${num(a.options.ext)}`, { mute: toggleOrBool(a.options.state) }),
+			},
+			ext_gain: {
+				name: 'External audio fader',
+				options: [extOpt(), { type: 'number', id: 'db', label: 'Level (dB, -60 = off)', default: 0, min: -60, max: 10, clampValues: true }],
+				callback: async (a) =>
+					this.call(`ext/${num(a.options.ext)}`, { gain: num(a.options.db) <= -60 ? 0 : Math.pow(10, num(a.options.db) / 20) }),
+			},
+			ext_route: {
+				name: 'External audio route to mix',
+				options: [extOpt(), mixOpt(), routeOpt()],
+				callback: async (a) => this.call(`ext/${num(a.options.ext)}`, { route: { [num(a.options.mix)]: a.options.mode } }),
 			},
 			route: {
 				name: 'Input audio route to mix',
@@ -467,6 +490,20 @@ export default class SwitcherInstance extends InstanceBase {
 				options: [inputOpt(sourceChoices)],
 				callback: (f) => !!this.state?.inputs?.[num(f.options.input) - 1]?.mute,
 			},
+			ext_mute: {
+				type: 'boolean',
+				name: 'External audio muted',
+				defaultStyle: { bgcolor: RED, color: WHITE },
+				options: [extOpt()],
+				callback: (f) => !!this.state?.ext?.[num(f.options.ext) - 1]?.mute,
+			},
+			ext_route_is: {
+				type: 'boolean',
+				name: 'External audio route is',
+				defaultStyle: { bgcolor: GREEN, color: WHITE },
+				options: [extOpt(), mixOpt(), { ...routeOpt(), default: 'on' }],
+				callback: (f) => this.state?.ext?.[num(f.options.ext) - 1]?.route?.[String(num(f.options.mix))] === f.options.mode,
+			},
 			route_is: {
 				type: 'boolean',
 				name: 'Input audio route is',
@@ -498,6 +535,10 @@ export default class SwitcherInstance extends InstanceBase {
 			defs[`input${i}_label`] = { name: `Input ${i} label` }
 			defs[`input${i}_rtmp`] = { name: `Input ${i} RTMP state (LIVE / Waiting / Off)` }
 			defs[`input${i}_spout`] = { name: `Input ${i} Spout state (LIVE / Waiting / Off)` }
+		}
+		for (const e of EXTS) {
+			defs[`ext${e}_label`] = { name: `External audio ${e} name` }
+			defs[`ext${e}_state`] = { name: `External audio ${e} device state (LIVE / Waiting / Off)` }
 		}
 		this.setVariableDefinitions(defs)
 	}
@@ -575,10 +616,20 @@ export default class SwitcherInstance extends InstanceBase {
 			])
 			inMute.push(`inmute_${i}`)
 		}
+		const extMute = []
+		for (const e of EXTS) {
+			presets[`extmute_${e}`] = btn(`Ext ${e} mute`, `MUTE\\n$(${this.label}:ext${e}_label)`, 'ext_mute', { ext: e, state: 'toggle' }, [
+				{ feedbackId: 'ext_mute', options: { ext: e }, style: { bgcolor: RED, color: WHITE } },
+			])
+			extMute.push(`extmute_${e}`)
+		}
 		sections.push({
 			id: 'input-audio',
 			name: 'Input audio',
-			definitions: [{ id: 'input-audio-mute', type: 'simple', name: 'Mute', presets: inMute }],
+			definitions: [
+				{ id: 'input-audio-mute', type: 'simple', name: 'Mute', presets: inMute },
+				{ id: 'ext-audio-mute', type: 'simple', name: 'External audio (sound card) mute', presets: extMute },
+			],
 		})
 
 		const strm = []

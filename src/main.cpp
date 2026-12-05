@@ -248,6 +248,12 @@ int main(int argc, char** argv) {
         reply(res, sw.setInput(std::stoi(req.matches[1]), body(req)));
       });
 
+      // POST /api/ext/{1..4}  external (sound card) audio input: {label, device, chans:"1-2"|"3", gain, pan,
+      // mute: true|false|"toggle", delayMs, route:{"1":"afv|on|off"}, follow: 0..8}. The device list is in /api/state.
+      svr.Post(R"(/api/ext/(\d+))", [&](const httplib::Request& req, httplib::Response& res) {
+        reply(res, sw.setExtAudio(std::stoi(req.matches[1]), body(req)));
+      });
+
       // PNG lower-third graphics: GET list, POST raw PNG bytes to /api/graphic?name=file.png
       svr.Get("/api/graphics", [&](const httplib::Request&, httplib::Response& res) {
         res.set_content(json(sw.graphics()).dump(), "application/json");

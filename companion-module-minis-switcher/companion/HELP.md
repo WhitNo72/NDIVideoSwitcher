@@ -18,7 +18,7 @@ Mixes are 1 and 2. Inputs are 1 to 8, and "Black" is input 0.
 - **Fade to black**, **Lower third show / hide**, **Downstream key** (an NDI input with alpha laid over the mix).
 - **Lower third**: set the text (variables are allowed), the PNG graphic and mode, and the source (a video input or the built-in strap).
 - **Input scaling**: fit, fill, stretch or fit with a blurred background (with a blur amount).
-- **Audio**: mix mute, volume and delay; input mute, fader and route to a mix (follow video, always on, off).
+- **Audio**: mix mute, volume and delay; input mute, fader and route to a mix (follow video, always on, off); the same mute, fader and route for the four external (sound card / Dante) audio inputs.
 - **Output resolution / frame rate**: for one mix or both. Only the mixes you change restart (about a second).
 - **Stream a mix out (RTMP / SRT)** on, off or toggle, and **RTMP / SRT input** start / stop. The address, key and encoder are set in the switcher's Streaming tab (ffmpeg.exe must be next to `switcher.exe`).
 
@@ -26,7 +26,7 @@ Most dropdowns can also be switched to an expression, for example to pick the in
 
 ## Feedbacks
 
-Input on program or preview, transition running, fade to black, lower third shown, key on, mix muted, input muted, input audio route, input has signal, mix is streaming, RTMP input is receiving.
+Input on program or preview, transition running, fade to black, lower third shown, key on, mix muted, input muted, input audio route, external audio muted, external audio route, input has signal, mix is streaming, RTMP input is receiving.
 
 ## Variables
 
@@ -34,4 +34,4 @@ Input on program or preview, transition running, fade to black, lower third show
 
 ## Presets
 
-Program and preview buttons for every input on both mixes, CUT, AUTO, FTB, LT, DSK, MUTE and a transition readout for each mix, a mute button per input, and a Streaming section with a start / stop button for each mix's stream and each RTMP input.
+Program and preview buttons for every input on both mixes, CUT, AUTO, FTB, LT, DSK, MUTE and a transition readout for each mix, a mute button per input and per external audio input, and a Streaming section with a start / stop button for each mix's stream and each RTMP input.
