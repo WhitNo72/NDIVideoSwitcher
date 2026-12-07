@@ -5,3 +5,4 @@ companion-module-minis-switcher/pkg/*
 companion-module-minis-switcher/minis-switcher-*.tgz
 build-release/*
 dist/*
+ffmpeg.exe
