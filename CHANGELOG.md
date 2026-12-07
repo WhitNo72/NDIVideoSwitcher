@@ -2,6 +2,16 @@
 
 All notable changes to Mini Switcher are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [semantic versioning](https://semver.org/).
 
+## [3.4.1] - 2026-12-07
+
+### Changed
+
+- **AES67 timing, steadier and lower latency.** The thread that follows the network's PTP clock now runs in Windows' "Pro Audio" scheduling class, like the AES67 send and receive threads already do, so the clock readings it takes from arriving packets are steadier. The AES67 sender now checks for packets to send every 0.5 ms instead of every 1 ms, so each 1 ms packet leaves within about 0.5 ms of its last sample rather than up to 1 ms late.
+
+### Other
+
+- Companion module version set to 3.4.1. The module itself is unchanged.
+
 ## [3.4.0] - 2026-12-07
 
 ### Added

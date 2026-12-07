@@ -536,6 +536,7 @@ struct Ptp {
   }
 
   void loop() {
+    winperf::RtScope rt("Pro Audio");  // software timestamps: the sooner this thread wakes, the less jitter
     McastSocket ev, gen;  // event (319: Sync) and general (320: Follow_Up, Announce) messages
     std::vector<char> buf(2048);
     unsigned ifGen = ~0u;
@@ -720,6 +721,7 @@ struct Aes67Sender::Impl {
   static constexpr int kFrames = 48;      // 1 ms at 48 kHz: the AES67 default packet time
   static constexpr int kChunk = 480;      // read the mix's sound 10 ms at a time
   static constexpr int kPt = 96;
+  static constexpr auto kWake = std::chrono::microseconds(500);  // the send loop's wait: half a packet
   std::function<std::shared_ptr<AudioTap>()> makeTap;
   std::mutex m;  // guards st
   Aes67SendStatus st;
@@ -913,8 +915,9 @@ struct Aes67Sender::Impl {
         droppedLast = dropped;
         dropped = 0;
       }
+      // wake twice per packet time, so each packet leaves within about 0.5 ms of its last sample
       if (Clock::now() - statusAt < std::chrono::milliseconds(200)) {
-        timer.sleepUntil(std::chrono::steady_clock::now() + std::chrono::microseconds(1000));
+        timer.sleepUntil(std::chrono::steady_clock::now() + kWake);
         continue;
       }
       statusAt = Clock::now();
@@ -932,7 +935,7 @@ struct Aes67Sender::Impl {
       }
       while (!warn.empty() && warn.back() == ' ') warn.pop_back();
       set("live", warn, ip, locked, lastGm);
-      timer.sleepUntil(std::chrono::steady_clock::now() + std::chrono::microseconds(1000));
+      timer.sleepUntil(std::chrono::steady_clock::now() + kWake);
     }
     closeSock();
   }
