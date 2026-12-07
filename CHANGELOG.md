@@ -2,6 +2,16 @@
 
 All notable changes to Mini Switcher are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **AES67 audio input**: the external audio strips can receive AES67 streams straight from the network, so a Dante desk with AES67 turned on needs no Dante Virtual Soundcard.
+  - Streams are found from their SAP announcements and listed with the sound devices as `AES67: <name>`. L16 and L24 audio, any rate, up to 64 channels.
+  - Received on every network adapter. Lost packets are filled with silence to keep the timing. Clock drift is absorbed by the input buffer, so the PTP clock is not needed.
+  - A strip reconnects by itself, and follows a stream by name if the sender restarts at a new address.
+- Release packages include `ffmpeg.exe` and are built with the Spout input.
+
 ## [2.0.1] - 2026-12-05
 
 ### Added

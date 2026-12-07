@@ -88,7 +88,7 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
   <section id="audio" class="hide">
     <div class="panel">
       <h2>Audio mixer</h2>
-      <div class="sub">Every input has a fader, balance, mute, channel select and lip-sync delay, plus a route per mix: <b>afv</b> follows video (program, the preview during transitions, the key source while the key is up, and the lower-third input while it is shown), <b>on</b> is always mixed in, <b>off</b> never. The purple <b>EXT</b> strips are the sound card / Dante inputs: they appear once a device is chosen for them on the <b>Inputs</b> tab. Input meters are pre-fader; mix meters are after the master fader and limiter. Double-click a balance slider to centre it.</div>
+      <div class="sub">Every input has a fader, balance, mute, channel select and lip-sync delay, plus a route per mix: <b>afv</b> follows video (program, the preview during transitions, the key source while the key is up, and the lower-third input while it is shown), <b>on</b> is always mixed in, <b>off</b> never. The purple <b>EXT</b> strips are the sound card / Dante / AES67 inputs: they appear once a device is chosen for them on the <b>Inputs</b> tab. Input meters are pre-fader; mix meters are after the master fader and limiter. Double-click a balance slider to centre it.</div>
       <div class="console" id="console"></div>
       <div class="row"><span class="lbl">Buffer</span>
         <select id="alat"><option value="30">30 ms</option><option value="60">60 ms</option><option value="100">100 ms</option><option value="150">150 ms</option><option value="250">250 ms</option><option value="400">400 ms</option></select>
@@ -104,8 +104,8 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
       <div class="icards" id="icards"></div>
     </div>
     <div class="panel" style="margin-bottom:16px">
-      <h2>External audio inputs (sound cards, Dante)</h2>
-      <div class="sub">Sound from any recording device in Windows: Dante Virtual Soundcard, a desk's USB audio, an audio interface or line-in. Each one is an <b>EXT</b> strip on the Audio tab, where you also choose its channel (or pair), fader and routes. <b>afv follows</b> makes its <b>afv</b> route follow a video input, for example a lectern mic that is only heard while the lectern camera is on air. For Dante Virtual Soundcard, set it to <b>WDM</b> (not ASIO) and run it at 48 kHz. A device that is unplugged or restarts is picked up again by itself.</div>
+      <h2>External audio inputs (sound cards, Dante, AES67)</h2>
+      <div class="sub">Sound from any recording device in Windows: Dante Virtual Soundcard, a desk's USB audio, an audio interface or line-in. <b>AES67</b> streams on the network (for example a Dante desk with AES67 turned on in Dante Controller, sending a multicast AES67 flow) are listed after the devices as <b>AES67: ...</b> and need no Dante Virtual Soundcard; a new stream can take up to a minute to appear. Each one is an <b>EXT</b> strip on the Audio tab, where you also choose its channel (or pair), fader and routes. <b>afv follows</b> makes its <b>afv</b> route follow a video input, for example a lectern mic that is only heard while the lectern camera is on air. For Dante Virtual Soundcard, set it to <b>WDM</b> (not ASIO) and run it at 48 kHz. A device that is unplugged or restarts is picked up again by itself.</div>
       <div id="extcfg"></div>
     </div>
     <div class="panel" style="margin-bottom:16px">

@@ -3,7 +3,7 @@
 A small NDI video switcher in the spirit of the Vizrt Vizrt Mini S.
 
 - 8 input slots, each fed by an NDI source on the network, a **USB camera or capture device**, an RTMP / SRT stream or Spout, with video **and stereo audio**
-- **4 external audio inputs** from any Windows sound device (Dante Virtual Soundcard, USB desks, audio interfaces), with any channel or pair, and a route that can follow a chosen camera
+- **4 external audio inputs** from any Windows sound device (Dante Virtual Soundcard, USB desks, audio interfaces) or an **AES67** network stream (Dante desks with AES67 on, no Dante Virtual Soundcard needed), with any channel or pair, and a route that can follow a chosen camera
 - **2 independent mix outputs**, each with Program / Preview, CUT, AUTO (dissolve or wipe), fade-to-black, and **its own resolution, frame rate and DeckLink card**
 - Each mix is published as an **NDI source** (`MINIS MIX 1`, `MINIS MIX 2`, video + audio) and can also drive a **Blackmagic DeckLink Mini Monitor** with embedded audio (mix 1 on device 0, mix 2 on device 1)
 - **Lower third**: the built-in two-line text strap, your own **PNG graphics** (with transparency), or **any video input** (for example an NDI graphics feed with alpha). Each mix shows or hides it independently with a slide/fade animation
@@ -103,9 +103,9 @@ The input meter is pre-fader, so you can see that a source is alive even when it
 
 **Buffer:** the input jitter buffer (default 100 ms, adjustable). It is the latency the audio path adds on purpose so drift and bursty NDI audio never cause glitches.
 
-### External audio inputs (sound cards, Dante)
+### External audio inputs (sound cards, Dante, AES67)
 
-Four **EXT** strips (purple, between the inputs and the mix masters on the Audio tab) take sound from any recording device in Windows, without a video input: **Dante Virtual Soundcard**, a mixing desk's USB audio, an audio interface or line-in. Set them up in the **External audio inputs** panel on the **Inputs** tab; a strip appears on the Audio tab once it has a device:
+Four **EXT** strips (purple, between the inputs and the mix masters on the Audio tab) take sound from any recording device in Windows, without a video input: **Dante Virtual Soundcard**, a mixing desk's USB audio, an audio interface or line-in. They can also receive an **AES67** stream straight from the network, such as a Dante desk with AES67 turned on, with no Dante Virtual Soundcard (see below). Set them up in the **External audio inputs** panel on the **Inputs** tab; a strip appears on the Audio tab once it has a device:
 
 - **Device**: any active recording device. Choose `(off)` to close it. The device is remembered by its Windows id and its name, so a USB device that is plugged back in (or a reinstalled Dante Virtual Soundcard) is found again, and one that disappears or restarts is reopened by itself.
 - **Channels** (the menu at the top of the strip): a pair (`Ch 1-2`, `Ch 3-4`, ...) or a single channel in mono on both sides (`Ch 5 (mono)`). The menu lists every channel the device offers, up to 64.
@@ -113,6 +113,14 @@ Four **EXT** strips (purple, between the inputs and the mix masters on the Audio
 - Fader, balance, mute and delay work as on the input strips. Use the delay to line the sound up with the video; sound from a desk usually arrives before the picture.
 
 **Dante Virtual Soundcard:** in Dante Virtual Soundcard's settings choose **WDM** as the audio interface (this program uses Windows audio, not ASIO), set the channel count, and start it. Its receive channels then appear in the device list. Run the Dante network at 48 kHz (other rates work, but are resampled). In Dante Controller, route the desk's channels to the PC's Dante Virtual Soundcard receive channels, then pick those channels on the strip. If the channel count shown is lower than you set in DVS, open Windows **Sound settings > More sound settings > Recording**, select the DVS device, open **Properties > Advanced** and choose the format with the channels you need.
+
+**AES67 (Dante without Dante Virtual Soundcard):** most Dante cards and desks (Brooklyn II / 3, Broadway, HC chips, for example a Yamaha NY64-D or a Behringer WING-DANTE card) can also send their audio as AES67, an open standard this program receives directly. Normal Dante routing keeps working at the same time.
+
+1. In Dante Controller, open the desk's **Device View**. On the **AES67 Config** tab set **AES67 Mode** to **Enabled** and reboot the device when asked. If there is no AES67 Config tab, the device (or its firmware) does not support AES67. A firmware update may add it.
+2. Still in Device View, create a **multicast transmit flow**, tick **AES67 flow**, and pick the channels to send (up to 8 per flow). Run the Dante network at 48 kHz.
+3. In Mini Switcher, choose the stream on an EXT strip. AES67 streams are listed after the sound devices as `AES67: <name>`, with their channel count. A stream can take up to a minute to appear after the program starts, because senders announce their streams only every so often.
+
+The streams are received on every network adapter, so the Dante network can be on a different adapter from NDI. The network switches must pass multicast (with IGMP snooping on, as a Dante network normally has). If the strip keeps waiting, allow `switcher.exe` through Windows Firewall (the installer can do this for you). The program does not follow the PTP network clock. Like every input, the stream goes through the input buffer, which absorbs drift. A strip remembers the stream's address. If the desk restarts and announces the stream at a new address, the strip follows it by its name. Receiving only: the mixes are not sent back to the Dante network.
 
 Windows has to allow desktop programs to use recording devices: **Settings > Privacy & security > Microphone > Let desktop apps access your microphone** must be on, or the strip reports that access was refused. A device held by another program in **exclusive mode** cannot be opened at the same time. Like NDI audio, external audio goes through the input buffer, so its clock may drift from the output's without clicks or dropouts.
 

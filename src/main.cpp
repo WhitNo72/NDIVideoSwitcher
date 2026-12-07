@@ -14,6 +14,7 @@
 #include <sstream>
 #include <thread>
 
+#include "aes67.h"
 #include "mixer.h"
 #include "netif.h"
 #include "winperf.h"
@@ -195,6 +196,7 @@ int main(int argc, char** argv) {
       rc = 1;
     } else {
       sw.start();
+      aes67Start();  // listen for AES67 stream announcements, so the list is ready when the Audio tab opens
 
       httplib::Server svr;
       g_server = &svr;

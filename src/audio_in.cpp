@@ -14,6 +14,7 @@
 #include <mutex>
 #include <thread>
 
+#include "aes67.h"
 #include "winperf.h"
 
 namespace {
@@ -148,6 +149,8 @@ std::vector<AudioDeviceInfo> audioCaptureDevices() {
   rel(col);
   rel(en);
   std::sort(out.begin(), out.end(), [](const AudioDeviceInfo& a, const AudioDeviceInfo& b) { return a.name < b.name; });
+  for (const auto& s : aes67Streams())  // network streams after the sound devices
+    out.push_back({s.id, s.name, s.channels, s.rate});
   cache = std::move(out);
   return cache;
 }
@@ -196,6 +199,11 @@ StreamStatus AudioCapture::status() {
 }
 
 void AudioCapture::loop() {
+  if (isAes67Id(id_)) {  // an AES67 network stream, not a Windows sound device
+    aes67Receive(id_, name_, ring_, chL_, chR_, devCh_, devRate_, stop_,
+                 [this](const char* s, const std::string& e) { p_->set(s, e); });
+    return;
+  }
   winperf::RtScope rt("Pro Audio");
   ComScope com;
   IMMDeviceEnumerator* en = nullptr;
