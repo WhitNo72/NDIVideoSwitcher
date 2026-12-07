@@ -22,8 +22,6 @@
 namespace {
 using Clock = std::chrono::steady_clock;
 
-constexpr const char* kSapGroup = "239.255.255.255";  // SAP, administratively scoped (what Dante uses)
-constexpr int kSapPort = 9875;
 constexpr auto kSapExpiry = std::chrono::minutes(10);  // forget a stream that has not been announced for this long
 
 struct WsaInit {
@@ -40,6 +38,12 @@ bool isMulticast(const in_addr& a) { return (ntohl(a.s_addr) >> 28) == 0xE; }
 std::mutex g_ifMu;
 std::string g_ifId, g_ifName;
 std::atomic<unsigned> g_ifGen{0};
+
+// Where SAP announcements are listened for (aes67SetSap). g_sapGen changes with it, so the listener reopens.
+std::mutex g_sapMu;
+std::string g_sapAddr = kAes67SapAddr;
+int g_sapPort = kAes67SapPort;
+std::atomic<unsigned> g_sapGen{0};
 
 // IPv4 address of the chosen adapter: "" = every adapter, "-" = the chosen adapter is missing or has no address.
 std::string chosenIp(std::string* name = nullptr) {
@@ -303,18 +307,27 @@ struct Sap {
     std::string err;
     std::vector<char> buf(65536);
     auto lastJoin = Clock::now();
-    unsigned gen = ~0u;
+    unsigned gen = ~0u, sapGen = ~0u;
     for (;;) {
-      // (re)open on the chosen adapter: at the start, when the choice changes and when its address changes
+      // (re)open on the chosen adapter: at the start, when the choice changes, when its address changes and when
+      // the SAP address or port changes
       const std::string ip = chosenIp();
-      if (gen != g_ifGen.load() || ip != sock.ifIp || sock.s == INVALID_SOCKET) {
-        if (gen != g_ifGen.load()) {  // another adapter: what was announced on the old one no longer applies
+      if (gen != g_ifGen.load() || sapGen != g_sapGen.load() || ip != sock.ifIp || sock.s == INVALID_SOCKET) {
+        if (gen != g_ifGen.load() || sapGen != g_sapGen.load()) {  // what was announced before no longer applies
           std::lock_guard<std::mutex> l(m);
           streams.clear();
         }
         gen = g_ifGen.load();
+        sapGen = g_sapGen.load();
+        std::string addr;
+        int port;
+        {
+          std::lock_guard<std::mutex> l(g_sapMu);
+          addr = g_sapAddr;
+          port = g_sapPort;
+        }
         sock.close();
-        if (ip == "-" || !sock.open(kSapGroup, kSapPort, ip, err)) {
+        if (ip == "-" || !sock.open(addr, port, ip, err)) {
           std::this_thread::sleep_for(std::chrono::seconds(1));
           continue;
         }
@@ -427,6 +440,19 @@ void aes67SetAdapter(const std::string& id, const std::string& name) {
 }
 
 std::string aes67AdapterIp() { return chosenIp(); }
+
+bool aes67SetSap(const std::string& addr, int port) {
+  in_addr a{};
+  if (inet_pton(AF_INET, addr.c_str(), &a) != 1 || port < 1 || port > 65535) return false;
+  {
+    std::lock_guard<std::mutex> l(g_sapMu);
+    if (addr == g_sapAddr && port == g_sapPort) return true;
+    g_sapAddr = addr;
+    g_sapPort = port;
+  }
+  g_sapGen++;
+  return true;
+}
 
 std::vector<Aes67Stream> aes67Streams() {
   sap().start();

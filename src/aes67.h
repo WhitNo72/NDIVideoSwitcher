@@ -36,6 +36,12 @@ void aes67SetAdapter(const std::string& id, const std::string& name);
 // IPv4 address in use for AES67: "" = every adapter, "-" = the chosen adapter is not connected.
 std::string aes67AdapterIp();
 
+// Where stream announcements (SAP) are listened for: an IPv4 address (normally a multicast group) and UDP port.
+// False, and nothing changes, if either is not valid. Takes effect at once: the stream list fills again.
+constexpr const char* kAes67SapAddr = "239.255.255.255";  // administratively scoped (what Dante uses)
+constexpr int kAes67SapPort = 9875;
+bool aes67SetSap(const std::string& addr, int port);
+
 // Receives the stream until `stop` is set, reconnecting as needed. If an announced stream has the same name but a
 // new address (the sender restarted), that one is used. status(state, error): state is waiting | live | error.
 void aes67Receive(const std::string& id, const std::string& name, AudioRing& ring, std::atomic<int>& chL,

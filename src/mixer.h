@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include "aes67.h"
 #include "audio.h"
 #include "common.h"
 #include "decklink_out.h"
@@ -76,7 +77,8 @@ class Switcher {
   void setDiscovery(const nlohmann::json& j);
   // {"adapter":"<id>"|"", "adapterName", "restrict":bool, "aes67Adapter":"<id>"|""}: the network adapter NDI uses
   // (takes effect at the next start), whether web control and listening stream inputs are accepted only on it (web
-  // control: at once), and the adapter AES67 audio is received on (at once).
+  // control: at once), and the adapter AES67 audio is received on (at once). "sapAddress", "sapPort": where AES67
+  // stream announcements are listened for (at once; an invalid pair is ignored).
   void setNetwork(const nlohmann::json& j);
   // {"inputs":1..kMaxSlots, "mixes":1..kMaxMixes}: saved for the next start; this run keeps its counts.
   void setLayout(const nlohmann::json& j);
@@ -238,9 +240,11 @@ class Switcher {
   std::unique_ptr<NdiFinder> finder_;
   std::mutex finderMu_;  // guards finder_, extraIps_, ndiGroups_
   std::string extraIps_, ndiGroups_;
-  std::mutex netMu_;  // guards netId_, netName_, netRestrict_, aesId_, aesName_
+  std::mutex netMu_;  // guards netId_, netName_, netRestrict_, aesId_, aesName_, sapAddr_, sapPort_
   std::string netId_, netName_;
   std::string aesId_, aesName_;  // network adapter for AES67 audio ("" = every adapter)
+  std::string sapAddr_ = kAes67SapAddr;  // where AES67 stream announcements are listened for
+  int sapPort_ = kAes67SapPort;
   bool netRestrict_ = false;
   nlohmann::json networkJson();  // how NDI sources are looked for
   nlohmann::json layoutJson();

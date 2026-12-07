@@ -880,6 +880,16 @@ void Switcher::setNetwork(const json& j) {
       if (aesName_.empty()) aesId_.clear();  // unknown adapter: back to all of them
       aes67SetAdapter(aesId_, aesName_);
     }
+    if (j.contains("sapAddress") || j.contains("sapPort")) {
+      const std::string addr = j.contains("sapAddress") && j["sapAddress"].is_string()
+                                   ? j["sapAddress"].get<std::string>()
+                                   : sapAddr_;
+      const int port = j.contains("sapPort") && j["sapPort"].is_number() ? j["sapPort"].get<int>() : sapPort_;
+      if (aes67SetSap(addr, port)) {
+        sapAddr_ = addr;
+        sapPort_ = port;
+      }
+    }
   }
   save();
 }
@@ -891,8 +901,9 @@ bool Switcher::webAllowed(const std::string& localAddr) {
 }
 
 json Switcher::networkJson() {
-  std::string id, name, aesId, aesName;
+  std::string id, name, aesId, aesName, sapAddr;
   bool restrict;
+  int sapPort;
   {
     std::lock_guard<std::mutex> l(netMu_);
     id = netId_;
@@ -900,6 +911,8 @@ json Switcher::networkJson() {
     restrict = netRestrict_;
     aesId = aesId_;
     aesName = aesName_;
+    sapAddr = sapAddr_;
+    sapPort = sapPort_;
   }
   json list = json::array();
   for (auto& a : netAdapters())
@@ -910,7 +923,8 @@ json Switcher::networkJson() {
   return {{"adapters", list}, {"adapter", id}, {"adapterName", name}, {"restrict", restrict},
           {"activeIp", cfg_.netIp}, {"chosenIp", want}, {"restartNeeded", restart},
           {"error", cfg_.netError}, {"aes67Adapter", aesId}, {"aes67AdapterName", aesName},
-          {"aes67Ip", aes67AdapterIp()}};
+          {"aes67Ip", aes67AdapterIp()}, {"sapAddress", sapAddr}, {"sapPort", sapPort},
+          {"sapDefaultAddress", kAes67SapAddr}, {"sapDefaultPort", kAes67SapPort}};
 }
 
 void Switcher::setLayout(const json& j) {
@@ -1680,7 +1694,8 @@ void Switcher::save() {
   {
     std::lock_guard<std::mutex> nl(netMu_);
     j["network"] = {{"adapter", netId_}, {"adapterName", netName_}, {"restrict", netRestrict_},
-                    {"aes67Adapter", aesId_}, {"aes67AdapterName", aesName_}};
+                    {"aes67Adapter", aesId_}, {"aes67AdapterName", aesName_},
+                    {"sapAddress", sapAddr_}, {"sapPort", sapPort_}};
   }
   j["displays"] = displays_ ? displays_->saveJson() : displaysSaved_;
   std::ofstream(cfg_.configPath) << j.dump(2);
@@ -1814,6 +1829,12 @@ void Switcher::load() {
       aesId_ = j["network"].value("aes67Adapter", std::string());
       aesName_ = j["network"].value("aes67AdapterName", std::string());
       aes67SetAdapter(aesId_, aesName_);
+      const std::string sapAddr = j["network"].value("sapAddress", std::string(kAes67SapAddr));
+      const int sapPort = j["network"].value("sapPort", kAes67SapPort);
+      if (aes67SetSap(sapAddr, sapPort)) {
+        sapAddr_ = sapAddr;
+        sapPort_ = sapPort;
+      }
       netRestrict_ = j["network"].value("restrict", false);
     }
     if (j.contains("lt")) lt_.set(j["lt"]);

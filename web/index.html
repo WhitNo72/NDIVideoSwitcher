@@ -144,8 +144,9 @@ details.ltsty summary{cursor:pointer;color:var(--mut);margin:14px 0 8px;font-siz
       <div class="grid2" style="margin-bottom:6px">
         <label>Network adapter for AES67</label><select id="aadp" title="The network connection the Dante / AES67 network is on"></select>
         <label>Now using</label><span id="anow" class="sub" style="margin:0">-</span>
+        <label>Announcements (SAP)</label><span><input type="text" id="sapa" style="width:140px" title="IPv4 address the stream announcements are sent to: normally 239.255.255.255 (Dante), sometimes 224.2.127.254"> port <input type="number" id="sapp" min="1" max="65535" style="width:80px"> <button class="btn auto" id="sapapply">Apply</button> <button class="btn" id="sapdef">Default</button> <span id="sapmsg" class="sub" style="margin:0"></span></span>
       </div>
-      <div class="sub">On a PC with a separate Dante network connection, choose it here so AES67 streams are only looked for and received on that adapter. <b>Automatic</b> uses every adapter. A change applies at once: AES67 strips reconnect within a second or two, and the stream list fills again as the streams are announced (up to a minute).</div>
+      <div class="sub">On a PC with a separate Dante network connection, choose it here so AES67 streams are only looked for and received on that adapter. <b>Automatic</b> uses every adapter. <b>Announcements</b> is where the stream list is listened for: leave it at 239.255.255.255 port 9875 unless your AES67 gear announces elsewhere (some use 224.2.127.254). A change applies at once: AES67 strips reconnect within a second or two, and the stream list fills again as the streams are announced (up to a minute).</div>
       <div id="extcfg"></div>
     </div>
     <div class="panel" style="margin-bottom:16px">
@@ -880,6 +881,8 @@ function renderNetwork(s){
   const anow=$('#anow');
   setText(anow,!n.aes67Ip?'Every connected adapter':n.aes67Ip==='-'?`${n.aes67AdapterName} is not connected or has no IPv4 address: AES67 is not being received`:`${n.aes67AdapterName} (${n.aes67Ip})`);
   anow.style.color=n.aes67Ip==='-'?'#ff9f43':'';
+  const sk=JSON.stringify([n.sapAddress,n.sapPort]),sa=$('#sapa'),sp=$('#sapp');
+  if(sk!==sa.dataset.k&&document.activeElement!==sa&&document.activeElement!==sp){sa.dataset.k=sk;sa.value=n.sapAddress||'';sp.value=n.sapPort||'';}
   setText($('#nnow'),n.activeIp?`NDI is limited to ${n.activeIp}${n.restrict?'; web control and stream inputs too (and this PC)':''}`:'NDI is using every adapter');
   let w=n.error||'';
   if(n.restartNeeded)w=(w?w+' ':'')+'Restart the program to use the chosen adapter.';
@@ -910,6 +913,16 @@ async function restartNow(msg){
 }
 $('#nrestart').onclick=()=>restartNow($('#nmsg'));
 $('#aadp').onchange=e=>api('network',{aes67Adapter:e.target.value}).then(r=>{$('#aadp').dataset.k='';render(r);});
+async function applySap(addr,port){
+  const msg=$('#sapmsg');
+  if(!/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(addr)){setText(msg,'Not an IPv4 address.');return;}
+  if(!(Number.isInteger(port)&&port>=1&&port<=65535)){setText(msg,'The port must be 1 to 65535.');return;}
+  const r=await api('network',{sapAddress:addr,sapPort:port});$('#sapa').dataset.k='';render(r);
+  const n=r.network||{};
+  setText(msg,n.sapAddress===addr&&n.sapPort===port?'Applied: the stream list fills again as streams are announced.':'Not applied.');
+}
+$('#sapapply').onclick=()=>applySap($('#sapa').value.trim(),Number($('#sapp').value));
+$('#sapdef').onclick=()=>applySap(S.network.sapDefaultAddress,S.network.sapDefaultPort);
 
 // ---- number of inputs and mixes (applied at the next start)
 let layKey='';

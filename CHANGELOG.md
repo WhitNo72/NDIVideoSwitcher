@@ -2,6 +2,16 @@
 
 All notable changes to Mini Switcher are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [semantic versioning](https://semver.org/).
 
+## [3.3.1] - 2026-12-07
+
+### Added
+
+- **Announcements (SAP)** in the External audio inputs panel: the address and port where AES67 stream announcements are listened for, `239.255.255.255` port `9875` by default (what Dante uses). For AES67 gear that announces elsewhere, such as `224.2.127.254`. It applies at once and is saved with the network settings. **Default** puts it back. Also `sapAddress` / `sapPort` in `POST /api/network`.
+
+### Other
+
+- Companion module version set to 3.3.1. The module itself is unchanged.
+
 ## [3.3.0] - 2026-12-07
 
 ### Added

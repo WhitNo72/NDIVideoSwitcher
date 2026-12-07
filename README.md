@@ -273,6 +273,7 @@ Good to know about AES67:
 
 - The switcher does not appear in Dante Controller and there is nothing to patch to it; choose the channels on the strip.
 - On a PC with its own Dante network connection, choose it under **Network adapter for AES67** in the External audio inputs panel. This is separate from the NDI adapter and applies at once. If that adapter is unplugged, the panel says so and the strips wait for it.
+- The stream list comes from SAP announcements on `239.255.255.255` port `9875`, which is what Dante uses. If your AES67 gear announces elsewhere (some use `224.2.127.254`), set **Announcements (SAP)** in the same panel. It applies at once, and **Default** puts it back.
 - The network switches must pass multicast (with IGMP snooping on, as a Dante network normally has). If a strip keeps waiting, check that `switcher.exe` is allowed through Windows Firewall.
 - The switcher does not follow the PTP clock; the input buffer absorbs drift, as for every input.
 - If the desk restarts and announces the stream at a new address, the strip follows it by name.
@@ -392,7 +393,7 @@ All POST bodies are JSON, and every call returns the full state. Mixes are numbe
 | `GET /api/meters` | audio peaks: `{"inputs":[[l,r]...],"mixes":[[l,r,limiterDb]...]}`; poll about 10 times a second |
 | `POST /api/audio` | `{"latencyMs":40..500}`: input jitter buffer |
 | `POST /api/output` | `{"ndiPrefix":"MINIS","mixes":[{"width":1920,"height":1080,"fps":29.97,"decklink":0,"ndi":true}, ...]}`. Any subset; a `null` entry leaves that mix alone; flat `width` / `height` / `fps` apply to every mix. Only changed mixes restart; 400 with `outputError` in the state if one fails |
-| `POST /api/network` | `{"adapter":"<id>"\|"","restrict":true\|false,"aes67Adapter":"<id>"\|""}`, ids from `state.network.adapters`, `""` = every adapter. The NDI adapter applies at the next start (`state.network.restartNeeded`); the others at once. `state.network.aes67Ip` is `"-"` when the chosen AES67 adapter is not connected |
+| `POST /api/network` | `{"adapter":"<id>"\|"","restrict":true\|false,"aes67Adapter":"<id>"\|"","sapAddress":"239.255.255.255","sapPort":9875}`, ids from `state.network.adapters`, `""` = every adapter. The NDI adapter applies at the next start (`state.network.restartNeeded`); the others at once. `state.network.aes67Ip` is `"-"` when the chosen AES67 adapter is not connected. An invalid SAP address or port is ignored |
 | `POST /api/layout` | `{"inputs":1..32,"mixes":1..8}`, used from the next start. `state.layout` has the numbers in use, the saved ones and `restartNeeded` |
 | `POST /api/display` | `{"id":"<id from state.displays.screens>","show":""\|"multiview"\|"mix:1".."mix:8","sound":"<id from state.displays.soundDevices>"\|""}`: what a screen of this PC shows, and where a mix's sound plays (leave `sound` out to keep it). Each screen in the state has `number`, `name`, `width`, `height`, `hz`, `primary`, `connected`, `show`, `status`, `sound`, `soundStatus` and `suggestedSound` |
 | `POST /api/display/identify` | shows each screen's number on it for a few seconds |
