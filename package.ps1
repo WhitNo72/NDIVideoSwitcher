@@ -3,7 +3,7 @@
 
     dist\MiniSwitcher\                       a complete, ready-to-run copy
     dist\MiniSwitcher-portable.zip           that folder, zipped
-    dist\MiniSwitcher-Setup-<version>.exe    the installer (only if Inno Setup 6 is installed)
+    dist\MiniSwitcher-Setup-<version>.exe    the installer (only if Inno Setup 6 or 7 is installed)
 
   Run it from an x64 developer shell: "x64 Native Tools Command Prompt for VS" (then type powershell), or
   a PowerShell window where you ran Launch-VsDevShell.ps1 -Arch amd64 -HostArch amd64.
@@ -68,7 +68,10 @@ $iscc = $null
 $cmd = Get-Command 'iscc.exe' -ErrorAction SilentlyContinue
 if ($cmd) { $iscc = $cmd.Source }
 else {
-  foreach ($p in @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe")) {
+  $tries = foreach ($v in 7, 6) {
+    "$env:ProgramFiles\Inno Setup $v\ISCC.exe"; "${env:ProgramFiles(x86)}\Inno Setup $v\ISCC.exe"; "$env:LOCALAPPDATA\Programs\Inno Setup $v\ISCC.exe"
+  }
+  foreach ($p in $tries) {
     if (Test-Path $p) { $iscc = $p; break }
   }
 }
@@ -76,7 +79,7 @@ if ($iscc) {
   Write-Host '== Building the installer' -ForegroundColor Cyan
   Run $iscc @("/DAppVersion=$Version", "/DAppDir=$app", "/O$Out", (Join-Path $PSScriptRoot 'installer\MiniSwitcher.iss'))
 } else {
-  Write-Host 'Inno Setup 6 was not found, so no installer was built (the folder and the zip are done). Get it from https://jrsoftware.org/isinfo.php' -ForegroundColor Yellow
+  Write-Host 'Inno Setup (6 or 7) was not found, so no installer was built (the folder and the zip are done). Get it from https://jrsoftware.org/isinfo.php' -ForegroundColor Yellow
 }
 
 Write-Host ''
