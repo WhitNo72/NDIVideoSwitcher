@@ -1,0 +1,84 @@
+# Copies each Gitea release (title, notes, files) to a GitHub release with the same tag.
+#
+# Needs:
+#   secrets.GH_RELEASE_TOKEN  a GitHub personal access token with write access to the
+#                             GitHub repo's contents (fine-grained: "Contents: Read and write").
+#   vars.GH_MIRROR_REPO       optional, "owner/name" of the GitHub repo. Defaults below.
+#
+# Runs when a release is published on Gitea, or by hand (Actions > Run workflow) with a tag,
+# to copy an older release or redo one. Running it again updates the GitHub release in place.
+name: Copy release to GitHub
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the Gitea release to copy (e.g. V3.4.0)
+        required: true
+
+jobs:
+  github-release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GH_RELEASE_TOKEN }}
+      GH_REPO: ${{ vars.GH_MIRROR_REPO || 'WhitNo72/NDIVideoSwitcher' }}
+      GITEA_API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+      GITEA_AUTH: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Tools
+        run: |
+          if ! command -v jq >/dev/null; then
+            SUDO=$(command -v sudo || true)
+            $SUDO apt-get update -qq && $SUDO apt-get install -y -qq jq
+          fi
+          test -n "$GH_TOKEN" || { echo "::error::The GH_RELEASE_TOKEN secret is empty"; exit 1; }
+          test -n "$TAG" || { echo "::error::No tag given"; exit 1; }
+
+      - name: Read the Gitea release
+        run: |
+          curl -fsSL -H "Authorization: token $GITEA_AUTH" "$GITEA_API/releases/tags/$TAG" -o gitea-release.json
+          jq -r '"Release: \(.name)  (\(.assets | length) files)"' gitea-release.json
+
+      - name: Put the tag on GitHub
+        run: |
+          gh_url="https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git"
+          if git ls-remote --exit-code --tags "$gh_url" "refs/tags/$TAG" >/dev/null; then
+            echo "Tag $TAG is already on GitHub"
+          else
+            git init -q src && cd src
+            git fetch -q "https://x-access-token:${GITEA_AUTH}@${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}.git" "refs/tags/$TAG:refs/tags/$TAG"
+            git push -q "$gh_url" "refs/tags/$TAG"
+            echo "Pushed tag $TAG to GitHub"
+          fi
+
+      - name: Create or update the GitHub release
+        run: |
+          api="https://api.github.com/repos/$GH_REPO"
+          gh() { curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+                   -H "X-GitHub-Api-Version: 2022-11-28" "$@"; }
+
+          payload=$(jq '{tag_name, name, body, prerelease, draft: false}' gitea-release.json)
+          id=$(gh "$api/releases/tags/$TAG" 2>/dev/null | jq -r '.id // empty' || true)
+          if [ -n "$id" ]; then
+            gh -X PATCH "$api/releases/$id" -d "$payload" >/dev/null
+            echo "Updated GitHub release $id"
+          else
+            id=$(gh -X POST "$api/releases" -d "$payload" | jq -r .id)
+            echo "Created GitHub release $id"
+          fi
+
+          existing=$(gh "$api/releases/$id/assets?per_page=100")
+          jq -c '.assets[]' gitea-release.json | while read -r asset; do
+            name=$(jq -r .name <<<"$asset")
+            echo "== $name"
+            curl -fsSL -H "Authorization: token $GITEA_AUTH" "$(jq -r .browser_download_url <<<"$asset")" -o asset.bin
+            old=$(jq -r --arg n "$name" '.[] | select(.name == $n) | .id' <<<"$existing")
+            if [ -n "$old" ]; then gh -X DELETE "$api/releases/assets/$old"; fi
+            gh -X POST -H "Content-Type: application/octet-stream" -T asset.bin \
+              "https://uploads.github.com/repos/$GH_REPO/releases/$id/assets?name=$(jq -rn --arg n "$name" '$n|@uri')" >/dev/null
+            rm -f asset.bin
+          done
+          echo "Done: https://github.com/$GH_REPO/releases/tag/$TAG"
