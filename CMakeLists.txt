@@ -144,4 +144,6 @@ if(FFMPEG_EXE)
   install(PROGRAMS "${FFMPEG_EXE}" DESTINATION . RENAME ffmpeg.exe)
 endif()
 install(FILES launch-multiview.bat README.md THIRD-PARTY.txt DESTINATION .)
-install(DIRECTORY companion-module-minis-switcher DESTINATION . PATTERN "node_modules" EXCLUDE)
+# The module's source only: not node_modules, nor the build output (pkg, *.tgz), which is attached to each release.
+install(DIRECTORY companion-module-minis-switcher DESTINATION .
+  PATTERN "node_modules" EXCLUDE PATTERN "pkg" EXCLUDE PATTERN "*.tgz" EXCLUDE)

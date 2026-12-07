@@ -32,7 +32,9 @@ if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') {
   throw 'This needs an x64 developer shell (a 64-bit build). Open "x64 Native Tools Command Prompt for VS", or run: & "C:\Program Files\Microsoft Visual Studio\18\Community\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64'
 }
 function Run([string]$exe, [string[]]$a) {
-  & $exe @a
+  # Tools print warnings on stderr, which 'Stop' would turn into a failure: judge by the exit code instead.
+  $ErrorActionPreference = 'Continue'
+  & $exe @a 2>&1 | ForEach-Object { "$_" }
   if ($LASTEXITCODE -ne 0) { throw "$exe failed (exit code $LASTEXITCODE)" }
 }
 

@@ -56,4 +56,4 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""M
 Filename: "{app}\switcher.exe"; Description: "Start Mini Switcher now"; Flags: nowait postinstall skipifsilent unchecked
 
 [UninstallRun]
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Mini Switcher"""; Flags: runhidden
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Mini Switcher"""; Flags: runhidden; RunOnceId: "DeleteFirewallRule"
