@@ -47,9 +47,9 @@ static bool sameFmt(const Format& a, const Format& b) {
   return a.w == b.w && a.h == b.h && a.fpsN == b.fpsN && a.fpsD == b.fpsD;
 }
 static json fmtJson(const Format& f) { return {{"w", f.w}, {"h", f.h}, {"fpsN", f.fpsN}, {"fpsD", f.fpsD}}; }
-static json outputJson(const SwitcherConfig& c) {
+static json outputJson(const SwitcherConfig& c, int count) {  // the first `count` mixes
   json mixes = json::array();
-  for (int k = 0; k < kMixes; k++)
+  for (int k = 0; k < count; k++)
     mixes.push_back({{"width", c.fmt[k].w}, {"height", c.fmt[k].h},
                      {"fps", (double)c.fmt[k].fpsN / c.fmt[k].fpsD}, {"decklink", c.decklink[k]}, {"ndi", c.ndi[k]}});
   return {{"ndiPrefix", c.ndiPrefix}, {"mixes", mixes}};
@@ -122,7 +122,7 @@ static bool extChansFrom(const std::string& t, int& l, int& r) {
 // ----------------------------------------------------------------- Switcher
 Switcher::Switcher(const SwitcherConfig& cfg)
     : cfg_(cfg), lt_(cfg.fontPath, cfg.fontBoldPath, cfg.graphicsDir) {
-  for (int i = 0; i < kSlots; i++) {
+  for (int i = 0; i < kMaxSlots; i++) {  // every slot, so a saved but unused one is written back complete
     slots_[i].label = "Input " + std::to_string(i + 1);
     slots_[i].rtmpCfg.port = 1935 + i;  // each listening RTMP input needs its own port
     slots_[i].rtmpCfg.path = "live/cam" + std::to_string(i + 1);
@@ -262,11 +262,11 @@ void Switcher::setNdiLive(int m, bool on) {
 }
 
 void Switcher::stopPipeline() {
-  for (int m = 0; m < kMixes; m++) stopMix(m);
+  for (int m = 0; m < nMixes; m++) stopMix(m);
 }
 
 void Switcher::startPipeline() {
-  for (int m = 0; m < kMixes; m++) startMix(m);
+  for (int m = 0; m < nMixes; m++) startMix(m);
 }
 
 void Switcher::start() {
@@ -274,23 +274,23 @@ void Switcher::start() {
     std::lock_guard<std::mutex> l(finderMu_);
     finder_ = std::make_unique<NdiFinder>(extraIps_, ndiGroups_);
   }
-  for (int i = 0; i < kSlots; i++) slots_[i].rx.connect(slots_[i].source);
+  for (int i = 0; i < nSlots; i++) slots_[i].rx.connect(slots_[i].source);
   startPipeline();
-  for (int i = 0; i < kSlots; i++)  // RTMP inputs that were listening when the program last ran
+  for (int i = 0; i < nSlots; i++)  // RTMP inputs that were listening when the program last ran
     if (slots_[i].rtmpWanted) {
       std::string e;
       json go = json::object();
       go["action"] = "start";
       if (!setRtmpIn(i + 1, go, e)) std::fprintf(stderr, "[rtmp] input %d did not start: %s\n", i + 1, e.c_str());
     }
-  for (int i = 0; i < kSlots; i++)  // Spout inputs likewise
+  for (int i = 0; i < nSlots; i++)  // Spout inputs likewise
     if (slots_[i].spoutWanted) {
       std::string e;
       json go = json::object();
       go["action"] = "start";
       if (!setSpoutIn(i + 1, go, e)) std::fprintf(stderr, "[spout] input %d did not start: %s\n", i + 1, e.c_str());
     }
-  for (int i = 0; i < kSlots; i++)  // USB cameras likewise
+  for (int i = 0; i < nSlots; i++)  // USB cameras likewise
     if (slots_[i].usbWanted) {
       std::string e;
       json go = json::object();
@@ -322,9 +322,9 @@ bool Switcher::setExtAudio(int e, const json& j) {
     x.mute = v.is_string() ? !x.mute.load() : v.get<bool>();
   }
   if (j.contains("delayMs")) x.delayMs = std::clamp(j["delayMs"].get<int>(), 0, 500);
-  if (j.contains("follow")) x.follow = std::clamp(j["follow"].get<int>(), 0, kSlots);
+  if (j.contains("follow")) x.follow = std::clamp(j["follow"].get<int>(), 0, nSlots);
   if (j.contains("route") && j["route"].is_object())
-    for (int m = 0; m < kMixes; m++) {
+    for (int m = 0; m < nMixes; m++) {
       const std::string k = std::to_string(m + 1);
       if (j["route"].contains(k)) x.route[m] = routeFromName(j["route"][k].get<std::string>());
     }
@@ -377,15 +377,15 @@ bool Switcher::setOutput(const json& j) {
     return "";
   };
   try {
-    for (int k = 0; k < kMixes; k++) {  // flat fields apply to every mix
+    for (int k = 0; k < nMixes; k++) {  // flat fields apply to every mix
       const std::string e = applyFmt(n.fmt[k], j);
       if (!e.empty()) return fail(e);
     }
     if (j.contains("decklink") && j["decklink"].is_array())
-      for (size_t k = 0; k < j["decklink"].size() && k < (size_t)kMixes; k++)
+      for (size_t k = 0; k < j["decklink"].size() && k < (size_t)nMixes; k++)
         n.decklink[k] = std::clamp(j["decklink"][k].get<int>(), -1, 15);
     if (j.contains("mixes") && j["mixes"].is_array())  // per-mix settings; null entries leave that mix alone
-      for (size_t k = 0; k < j["mixes"].size() && k < (size_t)kMixes; k++) {
+      for (size_t k = 0; k < j["mixes"].size() && k < (size_t)nMixes; k++) {
         const json& o = j["mixes"][k];
         if (!o.is_object()) continue;
         const std::string e = applyFmt(n.fmt[k], o);
@@ -403,13 +403,13 @@ bool Switcher::setOutput(const json& j) {
   } catch (const std::exception&) {
     return fail("Invalid output settings.");
   }
-  for (int k = 0; k < kMixes; k++)
+  for (int k = 0; k < nMixes; k++)
     if (!formatSane(n.fmt[k]))
       return fail("Mix " + std::to_string(k + 1) + ": width must be 320-7680 and height 180-4320, both even numbers.");
 
-  bool changed[kMixes];
+  bool changed[kMaxMixes] = {};
   bool any = false;
-  for (int k = 0; k < kMixes; k++) {
+  for (int k = 0; k < nMixes; k++) {
     // a new NDI name renames a sender, which needs a restart; switching NDI on or off does not (see below)
     changed[k] = (n.ndiPrefix != old.ndiPrefix && n.ndi[k]) || !sameFmt(n.fmt[k], old.fmt[k]) ||
                  n.decklink[k] != old.decklink[k];
@@ -421,7 +421,7 @@ bool Switcher::setOutput(const json& j) {
     cfg_.ndi = n.ndi;
   }
   bool ndiToggled = false;
-  for (int k = 0; k < kMixes; k++)
+  for (int k = 0; k < nMixes; k++)
     if (!changed[k] && n.ndi[k] != old.ndi[k]) {  // NDI on / off while the mix keeps running
       setNdiLive(k, n.ndi[k]);
       ndiToggled = true;
@@ -435,7 +435,7 @@ bool Switcher::setOutput(const json& j) {
     return true;
   }
   std::string err;
-  for (int k = 0; k < kMixes; k++) {
+  for (int k = 0; k < nMixes; k++) {
     if (!changed[k]) continue;  // a mix whose settings did not change keeps running untouched
     stopMix(k);
     bool fmtOk = true;
@@ -466,12 +466,12 @@ void Switcher::signalTick(int m) {
 }
 
 FramePtr Switcher::inputFrame(int input) {
-  if (input < 1 || input > kSlots) return nullptr;
+  if (input < 1 || input > nSlots) return nullptr;
   return slots_[input - 1].rx.latest();
 }
 
 FramePtr Switcher::mixOutput(int m0) {
-  if (m0 < 0 || m0 >= kMixes) return nullptr;
+  if (m0 < 0 || m0 >= nMixes) return nullptr;
   std::lock_guard<std::mutex> l(mixes_[m0].om);
   return mixes_[m0].out;
 }
@@ -493,7 +493,7 @@ void Switcher::mixLoop(int m) {
   std::vector<float> L, R, tl, tr;
   DelayLine delay;
   Limiter lim;
-  constexpr int kStrips = kSlots + kExtAudio;  // the video inputs, then the external audio inputs
+  constexpr int kStrips = kMaxSlots + kExtAudio;  // the video inputs, then the external audio inputs
   float lastSl[kStrips] = {}, lastSr[kStrips] = {}, lastRg[kStrips] = {}, lastMaster = 1.f;
 
   while (mx.run) {
@@ -661,7 +661,7 @@ void Switcher::mixLoop(int m) {
         lastRg[i] = rg;
       };
 
-      for (int i = 0; i < kSlots; i++) {
+      for (int i = 0; i < nSlots; i++) {
         Slot& s = slots_[i];
         // always read, even when unrouted, so the cursor stays current and the meter works
         s.rx.audio().read(m, n, (latMs + s.delayMs.load()) * (kAudioRate / 1000), tl.data(), tr.data());
@@ -672,7 +672,7 @@ void Switcher::mixLoop(int m) {
         ExtAudio& x = ext_[e];
         x.ring.read(m, n, (latMs + x.delayMs.load()) * (kAudioRate / 1000), tl.data(), tr.data());
         if (m == 0) peak(extPeakL[e], extPeakR[e]);
-        add(kSlots + e, x.mute.load(), x.gain.load(), x.pan.load(), x.route[m].load(), x.follow.load());
+        add(kMaxSlots + e, x.mute.load(), x.gain.load(), x.pan.load(), x.route[m].load(), x.follow.load());
       }
 
       const float master = vol * (1.f - std::min(ftbL, 1.f));
@@ -711,14 +711,14 @@ void Switcher::mixLoop(int m) {
 
 // --------------------------------------------------------------- controls
 bool Switcher::setPreview(int m, int in) {
-  if (!validMix(m) || in < 0 || in > kSlots) return false;
+  if (!validMix(m) || in < 0 || in > nSlots) return false;
   std::lock_guard<std::mutex> l(mixes_[m - 1].m);
   if (!mixes_[m - 1].autoActive) mixes_[m - 1].preview = in;
   return true;
 }
 
 bool Switcher::setProgram(int m, int in) {
-  if (!validMix(m) || in < 0 || in > kSlots) return false;
+  if (!validMix(m) || in < 0 || in > nSlots) return false;
   std::lock_guard<std::mutex> l(mixes_[m - 1].m);
   mixes_[m - 1].autoActive = false;
   mixes_[m - 1].progress = 0;
@@ -774,7 +774,7 @@ bool Switcher::setLt(int m, int on) {
 }
 
 bool Switcher::setDsk(int m, int input, int on) {
-  if (!validMix(m) || input > kSlots) return false;
+  if (!validMix(m) || input > nSlots) return false;
   std::lock_guard<std::mutex> l(mixes_[m - 1].m);
   if (input >= 0) mixes_[m - 1].dskInput = input;
   mixes_[m - 1].dskOn = applyTri(mixes_[m - 1].dskOn, on) != 0;
@@ -801,11 +801,11 @@ void Switcher::setAudioLatency(int ms) {
 json Switcher::meters() {
   json j;
   j["inputs"] = json::array();
-  for (int i = 0; i < kSlots; i++) j["inputs"].push_back(json::array({inPeakL[i].load(), inPeakR[i].load()}));
+  for (int i = 0; i < nSlots; i++) j["inputs"].push_back(json::array({inPeakL[i].load(), inPeakR[i].load()}));
   j["ext"] = json::array();
   for (int e = 0; e < kExtAudio; e++) j["ext"].push_back(json::array({extPeakL[e].load(), extPeakR[e].load()}));
   j["mixes"] = json::array();
-  for (int m = 0; m < kMixes; m++)
+  for (int m = 0; m < nMixes; m++)
     j["mixes"].push_back(json::array({mixes_[m].peakL.load(), mixes_[m].peakR.load(), mixes_[m].grDb.load()}));
   return j;
 }
@@ -851,6 +851,25 @@ json Switcher::networkJson() {
           {"error", cfg_.netError}};
 }
 
+void Switcher::setLayout(const json& j) {
+  {
+    std::lock_guard<std::mutex> l(fmtMu_);
+    if (j.contains("inputs") && j["inputs"].is_number())
+      cfg_.layoutInputs = std::clamp((int)std::lround(j["inputs"].get<double>()), 1, kMaxSlots);
+    if (j.contains("mixes") && j["mixes"].is_number())
+      cfg_.layoutMixes = std::clamp((int)std::lround(j["mixes"].get<double>()), 1, kMaxMixes);
+  }
+  save();
+}
+
+json Switcher::layoutJson() {
+  std::lock_guard<std::mutex> l(fmtMu_);
+  const bool differs = cfg_.layoutInputs != nSlots || cfg_.layoutMixes != nMixes;
+  return {{"inputs", nSlots}, {"mixes", nMixes}, {"savedInputs", cfg_.layoutInputs}, {"savedMixes", cfg_.layoutMixes},
+          {"maxInputs", kMaxSlots}, {"maxMixes", kMaxMixes}, {"fromCommandLine", cfg_.layoutFromCli},
+          {"restartNeeded", differs && !cfg_.layoutFromCli}};
+}
+
 void Switcher::setDiscovery(const json& j) {
   auto clean = [](const std::string& in) {  // a list of addresses or group names: no quotes or line breaks
     std::string o;
@@ -878,7 +897,7 @@ void Switcher::setLtContent(const json& j) {
 }
 
 bool Switcher::setInput(int slot, const json& j) {
-  if (slot < 1 || slot > kSlots) return false;
+  if (slot < 1 || slot > nSlots) return false;
   Slot& s = slots_[slot - 1];
   if (j.contains("label")) s.label = j["label"].get<std::string>();
   if (j.contains("fit")) s.fit = fitFromName(j["fit"].get<std::string>());
@@ -895,7 +914,7 @@ bool Switcher::setInput(int slot, const json& j) {
     s.rx.setChanMode(s.chan.load());
   }
   if (j.contains("route") && j["route"].is_object())
-    for (int m = 0; m < kMixes; m++) {
+    for (int m = 0; m < nMixes; m++) {
       const std::string k = std::to_string(m + 1);
       if (j["route"].contains(k)) s.route[m] = routeFromName(j["route"][k].get<std::string>());
     }
@@ -1104,7 +1123,7 @@ json Switcher::recordJson(Mix& mx) {
 
 bool Switcher::setRtmpIn(int slot, const json& j, std::string& err) {
   err.clear();
-  if (slot < 1 || slot > kSlots) {
+  if (slot < 1 || slot > nSlots) {
     err = "No such input.";
     return false;
   }
@@ -1152,7 +1171,7 @@ bool Switcher::setRtmpIn(int slot, const json& j, std::string& err) {
 
 bool Switcher::setSpoutIn(int slot, const json& j, std::string& err) {
   err.clear();
-  if (slot < 1 || slot > kSlots) {
+  if (slot < 1 || slot > nSlots) {
     err = "No such input.";
     return false;
   }
@@ -1204,7 +1223,7 @@ Switcher::UsbParts Switcher::takeUsb(Slot& s) {
 
 bool Switcher::setUsbIn(int slot, const json& j, std::string& err) {
   err.clear();
-  if (slot < 1 || slot > kSlots) {
+  if (slot < 1 || slot > nSlots) {
     err = "No such input.";
     return false;
   }
@@ -1382,8 +1401,9 @@ json Switcher::state() {
   json j;
   j["format"] = fmtJson(c.fmt[0]);  // mix 1's format, for older clients; each mix also carries its own
   j["gpu"] = gpuOk_.load();
-  j["output"] = outputJson(c);
+  j["output"] = outputJson(c, nMixes);
   j["outputError"] = outErr;
+  j["layout"] = layoutJson();
   j["audioLatencyMs"] = audioLatencyMs_.load();
   json src = json::array();
   std::string extraIps, groups;
@@ -1399,12 +1419,12 @@ json Switcher::state() {
   j["discovery"] = {{"extraIps", extraIps}, {"groups", groups}, {"count", (int)src.size()}};
   j["network"] = networkJson();
   j["inputs"] = json::array();
-  for (int i = 0; i < kSlots; i++) {
+  for (int i = 0; i < nSlots; i++) {
     FramePtr f = slots_[i].rx.latest();
     {
       auto st = slots_[i].rx.audio().stats();
       json route = json::object();
-      for (int m = 0; m < kMixes; m++) route[std::to_string(m + 1)] = kRouteNames[slots_[i].route[m].load()];
+      for (int m = 0; m < nMixes; m++) route[std::to_string(m + 1)] = kRouteNames[slots_[i].route[m].load()];
       j["inputs"].push_back(
           {{"slot", i + 1}, {"label", slots_[i].label}, {"source", slots_[i].source},
            {"fit", kFitNames[slots_[i].fit.load()]}, {"blur", slots_[i].blur.load()}, {"gain", slots_[i].gain.load()},
@@ -1436,7 +1456,7 @@ json Switcher::state() {
       if (x.cap) st = x.cap->status();
       const auto rs = x.ring.stats();
       json route = json::object();
-      for (int m = 0; m < kMixes; m++) route[std::to_string(m + 1)] = kRouteNames[x.route[m].load()];
+      for (int m = 0; m < nMixes; m++) route[std::to_string(m + 1)] = kRouteNames[x.route[m].load()];
       j["ext"].push_back({{"id", e + 1}, {"label", x.label}, {"device", x.device}, {"deviceName", x.deviceName},
                           {"chans", extChansText(x.chL.load(), x.chR.load())}, {"gain", x.gain.load()},
                           {"pan", x.pan.load()}, {"mute", x.mute.load()}, {"delayMs", x.delayMs.load()},
@@ -1446,7 +1466,7 @@ json Switcher::state() {
     }
   }
   j["mixes"] = json::array();
-  for (int m = 0; m < kMixes; m++) {
+  for (int m = 0; m < nMixes; m++) {
     Mix& mx = mixes_[m];
     std::lock_guard<std::mutex> l(mx.m);
     j["mixes"].push_back(
@@ -1529,7 +1549,7 @@ std::vector<uint8_t> Switcher::thumb(const std::string& kind, int idx, int width
       &jpg, tw, th, 3, rgb.data(), q);
   {
     std::lock_guard<std::mutex> l(thumbMu_);
-    if (thumbCache_.size() > 96) thumbCache_.clear();
+    if (thumbCache_.size() > 256) thumbCache_.clear();
     thumbCache_[key] = ThumbEntry{fid, jpg};
   }
   return jpg;
@@ -1543,14 +1563,22 @@ void Switcher::save() {
     std::lock_guard<std::mutex> fl(fmtMu_);
     c = cfg_;
   }
+  const int nS = std::max(nSlots, keepSlots_), nM = std::max(nMixes, keepMixes_);
+  auto routes = [&](const std::array<std::atomic<int>, kMaxMixes>& r) {
+    json a = json::array();
+    for (int m = 0; m < nM; m++) a.push_back(kRouteNames[r[m].load()]);
+    return a;
+  };
   json j;
-  j["output"] = outputJson(c);
+  j["layout"] = {{"inputs", c.layoutInputs}, {"mixes", c.layoutMixes}};
+  j["output"] = outputJson(c, nM);
   j["slots"] = json::array();
-  for (auto& s : slots_)
+  for (int i = 0; i < nS; i++) {
+    Slot& s = slots_[i];
     j["slots"].push_back({{"label", s.label}, {"source", s.source}, {"fit", kFitNames[s.fit.load()]}, {"blur", s.blur.load()},
                           {"gain", s.gain.load()}, {"pan", s.pan.load()}, {"mute", s.mute.load()},
                           {"chan", kChanNames[s.chan.load()]}, {"delayMs", s.delayMs.load()},
-                          {"route", json::array({kRouteNames[s.route[0].load()], kRouteNames[s.route[1].load()]})},
+                          {"route", routes(s.route)},
                           {"rtmp", rtmpSettingsJson(s.rtmpCfg)}, {"rtmpActive", s.rtmpWanted},
                           {"spout", json{{"name", s.spoutCfg.name}, {"alpha", s.spoutCfg.alpha}, {"flip", s.spoutCfg.flip}}},
                           {"spoutActive", s.spoutWanted},
@@ -1559,6 +1587,7 @@ void Switcher::save() {
                                        {"mirror", s.usbCfg.mirror}, {"audioId", s.usbAudioId},
                                        {"audioName", s.usbAudioName}}},
                           {"usbActive", s.usbWanted}});
+  }
   j["ext"] = json::array();
   {
     std::lock_guard<std::mutex> el(extMu_);
@@ -1566,11 +1595,11 @@ void Switcher::save() {
       j["ext"].push_back({{"label", x.label}, {"device", x.device}, {"deviceName", x.deviceName},
                           {"chans", extChansText(x.chL.load(), x.chR.load())}, {"gain", x.gain.load()},
                           {"pan", x.pan.load()}, {"mute", x.mute.load()}, {"delayMs", x.delayMs.load()},
-                          {"route", json::array({kRouteNames[x.route[0].load()], kRouteNames[x.route[1].load()]})},
-                          {"follow", x.follow.load()}});
+                          {"route", routes(x.route)}, {"follow", x.follow.load()}});
   }
   j["mixes"] = json::array();
-  for (auto& m : mixes_) {
+  for (int k = 0; k < nM; k++) {
+    Mix& m = mixes_[k];
     std::lock_guard<std::mutex> ml(m.m);
     std::lock_guard<std::mutex> sl(m.sm);
     j["mixes"].push_back({{"type", m.type == 0 ? "mix" : "wipe"}, {"durationMs", m.durMs}, {"volume", m.volume},
@@ -1598,8 +1627,10 @@ void Switcher::load() {
   json j = json::parse(in, nullptr, false);
   if (j.is_discarded()) return;
   try {
+    if (j.contains("slots") && j["slots"].is_array()) keepSlots_ = std::min((int)j["slots"].size(), kMaxSlots);
+    if (j.contains("mixes") && j["mixes"].is_array()) keepMixes_ = std::min((int)j["mixes"].size(), kMaxMixes);
     if (j.contains("slots"))
-      for (size_t i = 0; i < j["slots"].size() && i < (size_t)kSlots; i++) {
+      for (size_t i = 0; i < j["slots"].size() && i < (size_t)kMaxSlots; i++) {
         slots_[i].label = j["slots"][i].value("label", slots_[i].label);
         slots_[i].source = j["slots"][i].value("source", "");
         slots_[i].fit = fitFromName(j["slots"][i].value("fit", "fit"));
@@ -1633,7 +1664,7 @@ void Switcher::load() {
         }
         slots_[i].usbWanted = j["slots"][i].value("usbActive", false);
         if (j["slots"][i].contains("route"))
-          for (int m = 0; m < kMixes && m < (int)j["slots"][i]["route"].size(); m++)
+          for (int m = 0; m < kMaxMixes && m < (int)j["slots"][i]["route"].size(); m++)
             slots_[i].route[m] = routeFromName(j["slots"][i]["route"][m].get<std::string>());
       }
     if (j.contains("ext") && j["ext"].is_array())
@@ -1652,13 +1683,13 @@ void Switcher::load() {
         x.pan = std::clamp(o.value("pan", 0.0f), -1.f, 1.f);
         x.mute = o.value("mute", false);
         x.delayMs = std::clamp(o.value("delayMs", 0), 0, 500);
-        x.follow = std::clamp(o.value("follow", 0), 0, kSlots);
+        x.follow = std::clamp(o.value("follow", 0), 0, kMaxSlots);
         if (o.contains("route"))
-          for (int m = 0; m < kMixes && m < (int)o["route"].size(); m++)
+          for (int m = 0; m < kMaxMixes && m < (int)o["route"].size(); m++)
             x.route[m] = routeFromName(o["route"][m].get<std::string>());
       }
     if (j.contains("mixes"))
-      for (size_t i = 0; i < j["mixes"].size() && i < (size_t)kMixes; i++) {
+      for (size_t i = 0; i < j["mixes"].size() && i < (size_t)kMaxMixes; i++) {
         mixes_[i].type = j["mixes"][i].value("type", "mix") == "wipe" ? 1 : 0;
         mixes_[i].durMs = j["mixes"][i].value("durationMs", 1000);
         mixes_[i].volume = j["mixes"][i].value("volume", 1.0f);
@@ -1685,7 +1716,7 @@ void Switcher::load() {
       };
       const bool perMix = o.contains("mixes") && o["mixes"].is_array();
       if (!cfg_.fmtFromCli)
-        for (int k = 0; k < kMixes; k++) {
+        for (int k = 0; k < kMaxMixes; k++) {
           Format f = fromJson(cfg_.fmt[k], o);  // older files: one format for both mixes
           if (perMix && k < (int)o["mixes"].size() && o["mixes"][k].is_object()) f = fromJson(f, o["mixes"][k]);
           if (formatSane(f)) cfg_.fmt[k] = f;
@@ -1696,15 +1727,15 @@ void Switcher::load() {
       }
       if (!cfg_.cardFromCli) {
         if (o.contains("decklink") && o["decklink"].is_array())  // older files
-          for (size_t k = 0; k < o["decklink"].size() && k < (size_t)kMixes; k++)
+          for (size_t k = 0; k < o["decklink"].size() && k < (size_t)kMaxMixes; k++)
             cfg_.decklink[k] = std::clamp(o["decklink"][k].get<int>(), -1, 15);
         if (perMix)
-          for (int k = 0; k < kMixes && k < (int)o["mixes"].size(); k++)
+          for (int k = 0; k < kMaxMixes && k < (int)o["mixes"].size(); k++)
             if (o["mixes"][k].is_object() && o["mixes"][k].contains("decklink"))
               cfg_.decklink[k] = std::clamp(o["mixes"][k]["decklink"].get<int>(), -1, 15);
       }
       if (perMix)
-        for (int k = 0; k < kMixes && k < (int)o["mixes"].size(); k++)
+        for (int k = 0; k < kMaxMixes && k < (int)o["mixes"].size(); k++)
           if (o["mixes"][k].is_object() && o["mixes"][k].contains("ndi") && o["mixes"][k]["ndi"].is_boolean())
             cfg_.ndi[k] = o["mixes"][k]["ndi"].get<bool>();
     }

@@ -2,11 +2,21 @@ import { InstanceBase, InstanceStatus, combineRgb } from '@companion-module/base
 
 // Mini Switcher module for Companion 5.x (module API 2.x).
 
-const MIXES = [1, 2]
-const INPUTS = [1, 2, 3, 4, 5, 6, 7, 8]
-const mixChoices = MIXES.map((id) => ({ id, label: `Mix ${id}` }))
-const inputChoices = [{ id: 0, label: 'Black' }, ...INPUTS.map((id) => ({ id, label: `Input ${id}` }))]
-const sourceChoices = inputChoices.filter((c) => c.id > 0)
+// The switcher's number of mixes and inputs (2 and 8 unless it says otherwise; it can have up to 8 and 32).
+// setCounts() changes them when the switcher reports others, and the actions, feedbacks, variables and presets
+// are then made again.
+let MIXES = [1, 2]
+let INPUTS = [1, 2, 3, 4, 5, 6, 7, 8]
+let mixChoices, inputChoices, sourceChoices
+const range = (n) => Array.from({ length: n }, (_, k) => k + 1)
+function setCounts(mixes, inputs) {
+	MIXES = range(mixes)
+	INPUTS = range(inputs)
+	mixChoices = MIXES.map((id) => ({ id, label: `Mix ${id}` }))
+	inputChoices = [{ id: 0, label: 'Black' }, ...INPUTS.map((id) => ({ id, label: `Input ${id}` }))]
+	sourceChoices = inputChoices.filter((c) => c.id > 0)
+}
+setCounts(2, 8)
 const EXTS = [1, 2, 3, 4] // external (sound card / Dante) audio inputs
 const extChoices = EXTS.map((id) => ({ id, label: `Ext ${id}` }))
 const onOff = [
@@ -136,6 +146,15 @@ export default class SwitcherInstance extends InstanceBase {
 
 	applyState(s) {
 		if (!s || !s.mixes) return
+		if (s.mixes.length !== MIXES.length || s.inputs.length !== INPUTS.length) {
+			// another number of mixes or inputs: offer exactly those in the actions, feedbacks and presets
+			setCounts(s.mixes.length, s.inputs.length)
+			this.setActions()
+			this.setFeedbacks()
+			this.setVariables()
+			this.setPresets()
+			this.lastKey = ''
+		}
 		this.state = s
 		const key = JSON.stringify(s)
 		if (key === this.lastKey) return // nothing changed
@@ -384,7 +403,7 @@ export default class SwitcherInstance extends InstanceBase {
 			output_format: {
 				name: 'Output resolution / frame rate (restarts the affected mix)',
 				options: [
-					{ type: 'dropdown', id: 'mix', label: 'Mix', default: 0, choices: [{ id: 0, label: 'Both mixes' }, ...mixChoices], disableAutoExpression: true },
+					{ type: 'dropdown', id: 'mix', label: 'Mix', default: 0, choices: [{ id: 0, label: MIXES.length > 1 ? 'Every mix' : 'The mix' }, ...mixChoices], disableAutoExpression: true },
 					{
 						type: 'dropdown',
 						id: 'res',

@@ -41,7 +41,7 @@ class LowerThird {
   // The picture for one output. The text strap is rendered at that output's width (cached per width), so mixes
   // with different resolutions each get a sharp strap.
   LTOverlay snapshot(const Format& fmt);
-  int inputSlot() const { return input_; }  // 0 = built-in strap/PNG, 1..kSlots = a video input is the lower third
+  int inputSlot() const { return input_; }  // 0 = built-in strap/PNG, 1..nSlots = a video input is the lower third
   std::vector<std::string> graphics();                              // PNG files available
   bool saveGraphic(const std::string& name, const std::string& data);  // upload a PNG
 

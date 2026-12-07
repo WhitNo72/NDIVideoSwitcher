@@ -132,7 +132,7 @@ void LowerThird::set(const json& j) {
   if (j.contains("position")) c_.right = j["position"].get<std::string>() == "right";
   if (j.contains("graphic")) c_.graphic = j["graphic"].get<std::string>();
   if (j.contains("mode")) c_.mode = j["mode"].get<std::string>() == "fullscreen" ? "fullscreen" : "strap";
-  if (j.contains("input")) input_ = std::clamp(j["input"].get<int>(), 0, kSlots);
+  if (j.contains("input")) input_ = std::clamp(j["input"].get<int>(), 0, nSlots);
   dirty_ = true;
 }
 

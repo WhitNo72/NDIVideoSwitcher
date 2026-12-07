@@ -154,7 +154,7 @@ struct Gpu::Impl {
     int mipCount = 1;
   };
 
-  Format fmt[kMixes];  // output format of each mix
+  Format fmt[kMaxMixes];  // output format of each mix
   std::mutex m;
   bool ok = false;
   ComPtr<ID3D11Device> dev;
@@ -163,13 +163,13 @@ struct Gpu::Impl {
   ComPtr<ID3D11PixelShader> ps;
   ComPtr<ID3D11SamplerState> smp;
   ComPtr<ID3D11Buffer> cb;
-  Tex in[kSlots];
-  Tex lt[kMixes];  // lower-third bitmap texture of each mix
-  ComPtr<ID3D11Texture2D> rt[kMixes], stage[kMixes];
-  ComPtr<ID3D11RenderTargetView> rtv[kMixes];
+  Tex in[kMaxSlots];
+  Tex lt[kMaxMixes];  // lower-third bitmap texture of each mix
+  ComPtr<ID3D11Texture2D> rt[kMaxMixes], stage[kMaxMixes];
+  ComPtr<ID3D11RenderTargetView> rtv[kMaxMixes];
 
-  explicit Impl(const std::array<Format, kMixes>& f) {
-    for (int i = 0; i < kMixes; i++) fmt[i] = f[i];
+  explicit Impl(const std::array<Format, kMaxMixes>& f) {
+    for (int i = 0; i < kMaxMixes; i++) fmt[i] = f[i];
     ok = init();
   }
 
@@ -216,7 +216,7 @@ struct Gpu::Impl {
     bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     if (FAILED(dev->CreateBuffer(&bd, nullptr, &cb))) return false;
 
-    for (int i = 0; i < kMixes; i++)
+    for (int i = 0; i < nMixes; i++)
       if (!makeTargets(i)) return false;
     return true;
   }
@@ -242,7 +242,7 @@ struct Gpu::Impl {
   }
 
   bool setFormat(int mix, const Format& f) {
-    if (!ok || mix < 0 || mix >= kMixes) return false;
+    if (!ok || mix < 0 || mix >= nMixes) return false;
     std::lock_guard<std::mutex> lock(m);
     const Format old = fmt[mix];
     fmt[mix] = f;
@@ -305,7 +305,7 @@ struct Gpu::Impl {
   }
 
   bool render(int mix, const GpuParams& p, Frame& out) {
-    if (!ok || mix < 0 || mix >= kMixes) return false;
+    if (!ok || mix < 0 || mix >= nMixes) return false;
     std::lock_guard<std::mutex> lock(m);
     const int W = fmt[mix].w, H = fmt[mix].h;
     CB c{};
@@ -315,7 +315,7 @@ struct Gpu::Impl {
     auto bind = [&](const GpuSource& s, int ti, float* dst, float* src, int& has, float* bg, float* lod, int* blur) {
       has = 0;
       if (blur) *blur = 0;
-      if (!s.f || s.slot < 1 || s.slot > kSlots) return;
+      if (!s.f || s.slot < 1 || s.slot > nSlots) return;
       Tex& t = in[s.slot - 1];
       const bool wantBlur = bg && s.fit == 3 && needsBlur(s.f->w, s.f->h, W, H);
       if (!ensure(t, s.f->w, s.f->h, s.f->id, s.f->px.data(), wantBlur)) return;
@@ -338,7 +338,7 @@ struct Gpu::Impl {
       c.keyAlpha = (c.hasKey && p.key.f && p.key.f->alpha) ? 1 : 0;
     }
     if (p.ltAlpha > 0.001f) {
-      if (p.ltSrc.f && p.ltSrc.slot >= 1 && p.ltSrc.slot <= kSlots) {  // lower third supplied by a video input
+      if (p.ltSrc.f && p.ltSrc.slot >= 1 && p.ltSrc.slot <= nSlots) {  // lower third supplied by a video input
         Tex& t = in[p.ltSrc.slot - 1];
         if (ensure(t, p.ltSrc.f->w, p.ltSrc.f->h, p.ltSrc.f->id, p.ltSrc.f->px.data())) {
           c.hasLt = 1;
@@ -390,7 +390,7 @@ struct Gpu::Impl {
   }
 };
 
-Gpu::Gpu(const std::array<Format, kMixes>& fmt) : p_(new Impl(fmt)) {}
+Gpu::Gpu(const std::array<Format, kMaxMixes>& fmt) : p_(new Impl(fmt)) {}
 Gpu::~Gpu() = default;
 bool Gpu::ok() const { return p_ && p_->ok; }
 bool Gpu::setFormat(int mix, const Format& fmt) { return p_->setFormat(mix, fmt); }

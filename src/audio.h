@@ -103,7 +103,7 @@ class AudioRing {
   Stats stats() {
     std::lock_guard<std::mutex> g(m_);
     Stats s;
-    for (int i = 0; i < kMixes; i++) {
+    for (int i = 0; i < nMixes; i++) {
       s.under += under_[i];
       s.over += over_[i];
     }
@@ -122,9 +122,9 @@ class AudioRing {
   uint64_t w_ = 0;
   int rate_ = kAudioRate;
   uint32_t epoch_ = 0;
-  Cur cur_[kMixes];
-  uint32_t under_[kMixes] = {};
-  uint32_t over_[kMixes] = {};
+  Cur cur_[kMaxMixes];
+  uint32_t under_[kMaxMixes] = {};
+  uint32_t over_[kMaxMixes] = {};
 };
 
 // Fixed delay (up to ~1 s), used for lip-sync on the mix outputs.

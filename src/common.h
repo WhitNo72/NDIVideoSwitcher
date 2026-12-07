@@ -6,8 +6,15 @@
 #include <string>
 #include <vector>
 
-constexpr int kSlots = 8;        // NDI input slots
-constexpr int kMixes = 2;        // mix outputs
+// Input slots and mixes: the arrays are sized for the maximum, and nSlots / nMixes of them are used. The counts come
+// from the settings file ("layout") or the command line, are set once at start-up before anything else runs, and
+// never change while the program runs (a change is applied by restarting).
+constexpr int kMaxSlots = 32;
+constexpr int kMaxMixes = 8;
+constexpr int kDefaultSlots = 8;
+constexpr int kDefaultMixes = 2;
+inline int nSlots = kDefaultSlots;  // input slots in use, 1..kMaxSlots
+inline int nMixes = kDefaultMixes;  // mix outputs in use, 1..kMaxMixes
 constexpr int kExtAudio = 4;     // external (sound card) audio inputs
 constexpr int kAudioRate = 48000;
 

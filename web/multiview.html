@@ -16,13 +16,13 @@ body.cur{cursor:default}
 .tile.t-green{border-color:#30a46c}
 .tile.t-amber{border-color:#e0a000}
 .tile.off canvas{opacity:.2}
-.lbl{position:absolute;left:0;top:0;padding:3px 12px;background:rgba(0,0,0,.65);font-weight:600;font-size:26px;max-width:72%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tile.big .lbl{font-size:30px}
-.sub{position:absolute;left:0;bottom:0;padding:2px 10px;background:rgba(0,0,0,.6);font-size:16px;color:#c9d1db;max-width:78%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lbl{position:absolute;left:0;top:0;padding:3px 12px;background:rgba(0,0,0,.65);font-weight:600;font-size:var(--f,26px);max-width:72%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile.big .lbl{font-size:var(--f,30px)}
+.sub{position:absolute;left:0;bottom:0;padding:2px 10px;background:rgba(0,0,0,.6);font-size:calc(var(--f,26px)*.62);color:#c9d1db;max-width:78%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .badges{position:absolute;right:34px;top:6px;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:70%}
-.bdg{padding:1px 9px;border-radius:4px;font-weight:700;font-size:18px;background:#444}
+.bdg{padding:1px 9px;border-radius:4px;font-weight:700;font-size:calc(var(--f,26px)*.7);background:#444}
 .bdg.r{background:#e5484d}.bdg.g{background:#30a46c}.bdg.a{background:#c98a00}.bdg.b{background:#3e63dd}
-.nosig{position:absolute;left:0;top:0;right:0;bottom:0;display:none;align-items:center;justify-content:center;font-size:34px;font-weight:700;color:#e5484d;letter-spacing:.08em}
+.nosig{position:absolute;left:0;top:0;right:0;bottom:0;display:none;align-items:center;justify-content:center;font-size:calc(var(--f,26px)*1.3);font-weight:700;color:#e5484d;letter-spacing:.08em}
 .tile.off .nosig{display:flex}
 .mt{position:absolute;right:6px;top:40px;bottom:30px;display:flex;gap:3px}
 .nometers .mt{display:none}
@@ -32,7 +32,8 @@ body.cur{cursor:default}
 .bar{position:absolute;left:0;bottom:0;height:6px;width:0;background:#3e63dd}
 #foot{position:absolute;left:16px;right:16px;top:999px;height:65px;display:flex;align-items:center;justify-content:space-between;font-size:24px;color:#c9d1db;border-top:1px solid #2a313b}
 #foot .big{font-size:40px;font-weight:600;color:#fff;font-variant-numeric:tabular-nums}
-#foot .mid{display:flex;gap:28px;font-size:20px}
+#foot .mid{display:flex;gap:28px;font-size:20px;flex-wrap:wrap;justify-content:center;max-width:1500px}
+#foot .mid.many{gap:6px 18px;font-size:14px}
 #foot .mid span.bad{color:#e5484d}
 #dot{display:inline-block;width:14px;height:14px;border-radius:50%;background:#555;margin-right:10px}
 #dot.on{background:#30a46c}
@@ -43,7 +44,7 @@ body.cur{cursor:default}
 <div id="stage">
   <div id="foot">
     <div class="big" id="clock">--:--:--</div>
-    <div class="mid"><span id="fmt">-</span><span id="m1i">-</span><span id="m2i">-</span></div>
+    <div class="mid"><span id="fmt">-</span></div>
     <div><span id="dot"></span><span id="conn">connecting</span></div>
   </div>
   <div id="off">SWITCHER OFFLINE</div>
@@ -78,17 +79,51 @@ function addTile(o){
   el.appendChild(cv);
   el.insertAdjacentHTML('beforeend','<div class="lbl"></div><div class="badges"></div><div class="sub"></div><div class="nosig">NO SIGNAL</div>'+
     (o.meters?'<div class="mt"><div class="m"><i></i><b></b></div><div class="m"><i></i><b></b></div></div>':'')+'<div class="bar"></div>');
+  if(o.f)el.style.setProperty('--f',o.f+'px');  // text size, for tiles smaller than the standard layout's
   stage.appendChild(el);
   const t={el,cv,ctx:cv.getContext('2d'),kind:o.kind,idx:o.idx,tw:o.tw,fps:o.fps,
     lbl:$('.lbl',el),sub:$('.sub',el),badges:$('.badges',el),bar:$('.bar',el),m:[...el.querySelectorAll('.m')]};
   T.push(t);return t;
 }
-// layout on the 1920x1080 stage: two programs with the previews between them, 8 inputs below
-const PGM=[1,2].map(m=>addTile({cls:'pgm big',x:m===1?16:1144,y:16,w:760,h:427,kind:'pgm',idx:m,tw:qn.pgm,fps:qn.fp,meters:true}));
-const PVW=[1,2].map(m=>addTile({cls:'pvw',x:788,y:m===1?30:235,w:344,h:193,kind:'pvw',idx:m,tw:qn.pvw,fps:qn.fv}));
-const INP=[];
-for(let i=1;i<=8;i++){const c=(i-1)%4,r=Math.floor((i-1)/4);
-  INP.push(addTile({cls:'inp',x:16+c*475,y:455+r*272,w:463,h:260,kind:'in',idx:i,tw:qn.inp,fps:qn.fi,meters:true}));}
+// ---- layout on the 1920x1080 stage, for the switcher's number of mixes (NM) and inputs (NI)
+const PGM=[],PVW=[],INP=[];
+let NM=2,NI=8;
+function layout(){
+  if(NM===2&&NI<=8){  // the standard layout: two programs with the previews between them, the inputs below
+    for(const m of [1,2])PGM.push(addTile({cls:'pgm big',x:m===1?16:1144,y:16,w:760,h:427,kind:'pgm',idx:m,tw:qn.pgm,fps:qn.fp,meters:true}));
+    for(const m of [1,2])PVW.push(addTile({cls:'pvw',x:788,y:m===1?30:235,w:344,h:193,kind:'pvw',idx:m,tw:qn.pvw,fps:qn.fv}));
+    for(let i=1;i<=NI;i++){const c=(i-1)%4,r=Math.floor((i-1)/4);
+      INP.push(addTile({cls:'inp',x:16+c*475,y:455+r*272,w:463,h:260,kind:'in',idx:i,tw:qn.inp,fps:qn.fi,meters:true}));}
+    return;
+  }
+  // Any other size: the mixes on top (program and preview side by side), the inputs below, each part a grid of
+  // 16:9 tiles. Every number of columns is tried; the winner keeps every tile as large as it can (programs
+  // weighted a little more), and a program is never smaller than an input.
+  const X0=16,Y0=16,W=1888,H=973,g=12,gap=16,nA=2*NM;
+  let best=null;
+  for(let ca=2;ca<=nA;ca+=2)for(let cb=1;cb<=NI;cb++){
+    const ra=Math.ceil(nA/ca),rb=Math.ceil(NI/cb);
+    let wa=(W-(ca-1)*g)/ca,wb=Math.min((W-(cb-1)*g)/cb,wa);
+    const s=Math.min(1,(H-(ra-1)*g-(rb-1)*g-gap)/(ra*wa*9/16+rb*wb*9/16));
+    wa=Math.floor(wa*s);wb=Math.floor(wb*s);
+    const score=1.5*nA*Math.log(wa)+NI*Math.log(wb);  // balanced: no tile is shrunk to nothing for the others
+    if(!best||score>best.score)best={ca,cb,ra,rb,wa,wb,score};
+  }
+  const {ca,cb,ra,rb,wa,wb}=best,ha=Math.round(wa*9/16),hb=Math.round(wb*9/16);
+  const total=ra*ha+(ra-1)*g+gap+rb*hb+(rb-1)*g;
+  let y=Y0+Math.max(0,Math.floor((H-total)/2));
+  const fs=w=>Math.max(11,Math.min(26,Math.round(w/18)));
+  const tw=(w,max)=>Math.max(64,Math.min(max,Math.ceil(w/2)*2));
+  // place n tiles, `cols` to a row, each row centred
+  const grid=(n,cols,w,h,make)=>{for(let k=0;k<n;k++){const r=Math.floor(k/cols),c=k%cols,inRow=Math.min(cols,n-r*cols);
+    const x=X0+Math.floor((W-(inRow*w+(inRow-1)*g))/2)+c*(w+g);make(k,x,y+r*(h+g));}};
+  const fp=Math.max(4,qn.fp*Math.min(1,2/NM)),fv=Math.max(3,qn.fv*Math.min(1,2/NM)),fi=Math.max(2,qn.fi*Math.min(1,8/NI));
+  grid(nA,ca,wa,ha,(k,x,yy)=>{const m=Math.floor(k/2)+1;
+    if(k%2===0)PGM.push(addTile({cls:'pgm',x,y:yy,w:wa,h:ha,kind:'pgm',idx:m,tw:tw(wa,qn.pgm),fps:fp,meters:true,f:fs(wa)}));
+    else PVW.push(addTile({cls:'pvw',x,y:yy,w:wa,h:ha,kind:'pvw',idx:m,tw:tw(wa,qn.pvw),fps:fv,f:fs(wa)}));});
+  y+=ra*ha+(ra-1)*g+gap;
+  grid(NI,cb,wb,hb,(k,x,yy)=>INP.push(addTile({cls:'inp',x,y:yy,w:wb,h:hb,kind:'in',idx:k+1,tw:tw(wb,qn.inp),fps:fi,meters:true,f:fs(wb)})));
+}
 
 // ---- pictures: each tile fetches its own JPEG as fast as its frame rate allows, one request at a time
 async function pump(t){
@@ -103,7 +138,7 @@ async function pump(t){
     await new Promise(r=>setTimeout(r,Math.max(15,1000/t.fps-(performance.now()-t0))));
   }
 }
-T.forEach(pump);
+
 
 // ---- state: labels, tally, badges, footer
 function setBadges(t,list){
@@ -113,6 +148,7 @@ function setBadges(t,list){
 }
 function setText(el,v){if(el.textContent!==v)el.textContent=v;}
 function render(s){
+  if(s.mixes.length!==NM||s.inputs.length!==NI){location.reload();return;}  // restarted with another layout
   const name=i=>i===0?'BLACK':(s.inputs[i-1]?.label||'Input '+i);
   PGM.forEach((t,k)=>{const mx=s.mixes[k],b=[];
     if(mx.transition.active)b.push(['TRANSITION','b']);
@@ -150,7 +186,8 @@ function render(s){
   s.mixes.forEach(mx=>{
     const el=$('#m'+mx.id+'i');
     const card=mx.decklink>=0?(mx.cardClock?`card ${mx.decklink} locked`:`card ${mx.decklink} NOT RUNNING`):'NDI only';
-    setText(el,`MIX ${mx.id}: ${mx.format.w}x${mx.format.h}@${(mx.format.fpsN/mx.format.fpsD).toFixed(2)} / ${mx.ndiName} / ${card}`);
+    const fr=`${mx.format.w}x${mx.format.h}@${(mx.format.fpsN/mx.format.fpsD).toFixed(2)}`;
+    setText(el,NM>2?`M${mx.id} ${fr} ${card}`:`MIX ${mx.id}: ${fr} / ${mx.ndiName} / ${card}`);
     el.classList.toggle('bad',mx.decklink>=0&&!mx.cardClock);
   });
 }
@@ -163,7 +200,23 @@ async function pollState(){
   catch(e){setConn(false);}
   setTimeout(pollState,250);
 }
-pollState();
+
+// ---- start: the layout depends on how many mixes and inputs the switcher has, so ask it first
+async function init(){
+  let s=null;
+  while(!s){
+    try{const r=await fetch('/api/state',{cache:'no-store'});s=await r.json();}
+    catch(e){setConn(false);await new Promise(r=>setTimeout(r,1500));}
+  }
+  NM=s.mixes.length;NI=s.inputs.length;
+  layout();
+  const mid=$('#foot .mid');mid.classList.toggle('many',NM>2);
+  for(let m=1;m<=NM;m++){const sp=document.createElement('span');sp.id='m'+m+'i';sp.textContent='-';mid.appendChild(sp);}
+  T.forEach(pump);
+  pollState();
+  pollMeters();
+}
+
 
 // ---- audio meters
 const hold={};
@@ -184,10 +237,11 @@ async function pollMeters(){
   }
   setTimeout(pollMeters,100);
 }
-pollMeters();
+
 
 // ---- clock
 setInterval(()=>{setText($('#clock'),new Date().toLocaleTimeString([],{hour12:false}));},500);
+init();
 </script>
 </body>
 </html>

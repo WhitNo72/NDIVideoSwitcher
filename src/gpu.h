@@ -4,7 +4,7 @@
 
 #include "common.h"
 
-// One video source for the compositor. `slot` (1..kSlots) is the texture cache
+// One video source for the compositor. `slot` (1..nSlots) is the texture cache
 // key; `fit`: 0 = letterbox (fit), 1 = fill (crop), 2 = stretch, 3 = fit with a blurred background.
 struct GpuSource {
   FramePtr f;
@@ -31,7 +31,7 @@ struct GpuParams {
 // hardware device is available. Thread-safe (calls are serialised).
 class Gpu {
  public:
-  explicit Gpu(const std::array<Format, kMixes>& fmt);  // one output format per mix
+  explicit Gpu(const std::array<Format, kMaxMixes>& fmt);  // one output format per mix
   ~Gpu();
   bool ok() const;
   // Resize one mix's render target (the other mix keeps rendering). Restores the old size and returns false on failure.

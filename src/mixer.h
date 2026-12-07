@@ -23,22 +23,26 @@
 #include "usb_in.h"
 
 struct SwitcherConfig {
-  std::array<Format, kMixes> fmt;  // output format of each mix
+  std::array<Format, kMaxMixes> fmt;  // output format of each mix
   std::string configPath = "switcher.json";
   std::string ndiPrefix = "MINIS";  // outputs: "<prefix> MIX 1", "<prefix> MIX 2"
   std::string fontPath = "C:/Windows/Fonts/segoeui.ttf";
   std::string fontBoldPath = "C:/Windows/Fonts/segoeuib.ttf";
   std::string graphicsDir = "graphics";
-  std::array<int, kMixes> decklink{0, 1};  // DeckLink device index per mix, -1 = off
-  std::array<bool, kMixes> ndi{true, true};  // publish the mix as an NDI source
+  std::array<int, kMaxMixes> decklink{0, 1, -1, -1, -1, -1, -1, -1};  // DeckLink device index per mix, -1 = off
+  std::array<bool, kMaxMixes> ndi{true, true, true, true, true, true, true, true};  // publish the mix as an NDI source
   std::string ffmpegPath;  // empty = ffmpeg.exe next to the program, else on the PATH
   int cardPreroll = 3;
   std::string netIp;     // IPv4 address of the network adapter NDI was limited to at start-up; "" = all adapters
   std::string netError;  // why the chosen adapter could not be used at start-up  // frames queued on the card; each one adds a frame of output delay (2 = lowest, 4 = safest)
   bool fmtFromCli = false, ndiFromCli = false, cardFromCli = false;  // command-line values override saved settings
+  // The saved number of inputs and mixes (what the next start uses). nSlots / nMixes are what this run uses: the
+  // same, unless --inputs / --mixes were given (layoutFromCli).
+  int layoutInputs = kDefaultSlots, layoutMixes = kDefaultMixes;
+  bool layoutFromCli = false;
 };
 
-// Inputs are addressed 1..kSlots, 0 = black. Mixes are addressed 1..kMixes.
+// Inputs are addressed 1..nSlots, 0 = black. Mixes are addressed 1..nMixes.
 // Tri-state arguments: 1 = on, 0 = off, -1 = toggle, -2 = leave unchanged.
 class Switcher {
  public:
@@ -71,6 +75,8 @@ class Switcher {
   // {"adapter":"<id>"|"", "adapterName", "restrict":bool}: the network adapter NDI uses (takes effect at the next
   // start) and whether web control and listening stream inputs are accepted only on it (web control: at once).
   void setNetwork(const nlohmann::json& j);
+  // {"inputs":1..kMaxSlots, "mixes":1..kMaxMixes}: saved for the next start; this run keeps its counts.
+  void setLayout(const nlohmann::json& j);
   // False when web control is limited to the chosen adapter and the request came in on another one.
   bool webAllowed(const std::string& localAddr);
   bool setInput(int slot, const nlohmann::json& j);  // {label, source, fit, blur, gain, ...}
@@ -100,7 +106,7 @@ class Switcher {
   bool setUsbIn(int slot, const nlohmann::json& j, std::string& err);
   // External audio input (sound card / Dante Virtual Soundcard) 1..kExtAudio. Any subset of
   // {"label", "device" (endpoint id, "" = off), "deviceName", "chans":"1-2"|"3", "gain", "pan", "mute",
-  //  "delayMs", "route":{"1":"afv|on|off","2":...}, "follow": 0..kSlots (the input whose video afv follows)}.
+  //  "delayMs", "route":{"1":"afv|on|off","2":...}, "follow": 0..nSlots (the input whose video afv follows)}.
   bool setExtAudio(int ext, const nlohmann::json& j);
 
  private:
@@ -114,7 +120,7 @@ class Switcher {
     std::atomic<bool> mute{false};
     std::atomic<int> chan{0};       // 0 auto/downmix, 1 ch1, 2 ch2, 3..5 = pairs 3-4, 5-6, 7-8
     std::atomic<int> delayMs{0};    // lip-sync delay for this input
-    std::array<std::atomic<int>, kMixes> route;  // per mix: 0 follow video, 1 always on, 2 off
+    std::array<std::atomic<int>, kMaxMixes> route;  // per mix: 0 follow video, 1 always on, 2 off
     NdiReceiver rx;
     StreamInSettings rtmpCfg;
     bool rtmpWanted = false;           // was running when the settings were saved: start again at launch
@@ -142,7 +148,7 @@ class Switcher {
     std::atomic<float> pan{0.f};
     std::atomic<bool> mute{false};
     std::atomic<int> delayMs{0};
-    std::array<std::atomic<int>, kMixes> route;  // 0 follow video (of `follow`), 1 always on, 2 off
+    std::array<std::atomic<int>, kMaxMixes> route;  // 0 follow video (of `follow`), 1 always on, 2 off
     std::atomic<int> follow{0};                  // input slot whose video "afv" follows, 0 = none
     AudioRing ring;
     std::unique_ptr<AudioCapture> cap;  // declared after ring: stops writing into it before the ring goes
@@ -207,11 +213,11 @@ class Switcher {
   void stopMix(int m);
   void save();
   void load();
-  bool validMix(int m) const { return m >= 1 && m <= kMixes; }
+  bool validMix(int m) const { return m >= 1 && m <= nMixes; }
 
   SwitcherConfig cfg_;
-  std::array<Slot, kSlots> slots_;
-  std::array<Mix, kMixes> mixes_;
+  std::array<Slot, kMaxSlots> slots_;
+  std::array<Mix, kMaxMixes> mixes_;
   LowerThird lt_;
   std::unique_ptr<Gpu> gpu_;
   std::atomic<bool> gpuOk_{false};
@@ -225,7 +231,11 @@ class Switcher {
   std::string netId_, netName_;
   bool netRestrict_ = false;
   nlohmann::json networkJson();  // how NDI sources are looked for
-  std::array<std::unique_ptr<DeckLinkOutput>, kMixes> card_;
+  nlohmann::json layoutJson();
+  // Inputs and mixes written to the settings file: at least the ones in use, and every one the file had, so the
+  // settings of inputs and mixes beyond a smaller layout survive until the layout grows again.
+  int keepSlots_ = 0, keepMixes_ = 0;
+  std::array<std::unique_ptr<DeckLinkOutput>, kMaxMixes> card_;
   std::atomic<bool> running_{false};
   std::mutex cfgMu_;
   struct ThumbEntry {
@@ -237,7 +247,7 @@ class Switcher {
   std::atomic<int> audioLatencyMs_{60};
   std::string ffmpeg_;    // located ffmpeg, "" if none
   std::mutex rtmpMu_;     // guards the slots' rtmp fields
-  std::array<std::atomic<float>, kSlots> inPeakL, inPeakR;
+  std::array<std::atomic<float>, kMaxSlots> inPeakL, inPeakR;
   std::array<ExtAudio, kExtAudio> ext_;  // declared last: their capture threads stop first
   std::mutex extMu_;                     // guards ext_[].label / device / deviceName / cap
   std::array<std::atomic<float>, kExtAudio> extPeakL, extPeakR;

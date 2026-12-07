@@ -25,6 +25,17 @@ namespace fs = std::filesystem;
 static httplib::Server* g_server = nullptr;
 static std::atomic<bool> g_restart{false};  // set by POST /api/restart: start a fresh copy once this one has shut down
 
+// The number of inputs and mixes in the saved settings, if any: {"layout":{"inputs":16,"mixes":4}}.
+static void savedLayout(const std::string& configPath, int& inputs, int& mixes) {
+  std::ifstream in(fs::u8path(configPath));
+  if (!in) return;
+  json j = json::parse(in, nullptr, false);
+  if (!j.is_object() || !j.contains("layout") || !j["layout"].is_object()) return;
+  const json& l = j["layout"];
+  if (l.contains("inputs") && l["inputs"].is_number_integer()) inputs = l["inputs"].get<int>();
+  if (l.contains("mixes") && l["mixes"].is_number_integer()) mixes = l["mixes"].get<int>();
+}
+
 // The network adapter chosen in the saved settings, if any: {"network":{"adapter","adapterName"}}.
 static void savedAdapter(const std::string& configPath, std::string& id, std::string& name) {
   std::ifstream in(fs::u8path(configPath));
@@ -58,11 +69,13 @@ static void usage() {
   std::puts(
       "switcher.exe [options]\n"
       "  --port N          web/API port (default 8080)\n"
+      "  --inputs N        number of inputs, 1..32 (default: the saved setting, else 8)\n"
+      "  --mixes N         number of mixes, 1..8 (default: the saved setting, else 2)\n"
       "  --web DIR         web UI folder (default: the web folder next to switcher.exe)\n"
-      "  --width N --height N   output size of BOTH mixes (default 1920x1080; set each mix separately in the web UI)\n"
+      "  --width N --height N   output size of EVERY mix (default 1920x1080; set each mix separately in the web UI)\n"
       "  --fps F           25, 29.97, 30, 50, 59.94, 60 (default 29.97)\n"
       "  --name PREFIX     NDI output prefix (default MINIS) -> 'MINIS MIX 1', 'MINIS MIX 2'\n"
-      "  --decklink A,B    DeckLink device index for mix 1,2; -1 = off (default 0,1)\n"
+      "  --decklink A,B,.. DeckLink device index for mix 1,2,...; -1 = off (default 0,1, the others off)\n"
       "  --ffmpeg PATH     ffmpeg.exe for RTMP/SRT in and out (default: next to the program, else the PATH)\n"
       "  --decklink-preroll N  frames queued on the card, 2..6 (default 3; lower = less delay)\n"
       "  --font FILE       lower-third font (default C:/Windows/Fonts/segoeui.ttf)\n"
@@ -116,10 +129,13 @@ int main(int argc, char** argv) {
   std::string web;  // empty: the "web" folder next to switcher.exe
   std::string dataOverride;
   bool cfgSet = false, gfxSet = false;  // paths given on the command line are relative to where it was started
+  int cliInputs = 0, cliMixes = 0;      // 0 = not given
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     auto val = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
     if (a == "--port") port = std::atoi(val().c_str());
+    else if (a == "--inputs") cliInputs = std::atoi(val().c_str());
+    else if (a == "--mixes") cliMixes = std::atoi(val().c_str());
     else if (a == "--web") web = val();
     else if (a == "--data") dataOverride = val();
     else if (a == "--width") { const int v = std::atoi(val().c_str()); for (auto& f : cfg.fmt) f.w = v; cfg.fmtFromCli = true; }
@@ -137,7 +153,7 @@ int main(int argc, char** argv) {
       std::stringstream ss(val());
       std::string t;
       int k = 0;
-      while (std::getline(ss, t, ',') && k < kMixes) cfg.decklink[k++] = std::atoi(t.c_str());
+      while (std::getline(ss, t, ',') && k < kMaxMixes) cfg.decklink[k++] = std::atoi(t.c_str());
     } else { usage(); return a == "--help" ? 0 : 1; }
   }
 
@@ -160,6 +176,18 @@ int main(int argc, char** argv) {
     std::printf("Web UI: %s\nSettings and graphics: %s\n", web.c_str(), data.string().c_str());
     if (!fs::exists(fs::path(web) / "index.html"))
       std::fprintf(stderr, "Warning: %s has no index.html, so the web UI will not load (see --web).\n", web.c_str());
+  }
+
+  // How many inputs and mixes: the saved setting, unless the command line says otherwise. Fixed from here on.
+  {
+    int in = kDefaultSlots, mx = kDefaultMixes;
+    savedLayout(cfg.configPath, in, mx);
+    cfg.layoutInputs = std::clamp(in, 1, kMaxSlots);
+    cfg.layoutMixes = std::clamp(mx, 1, kMaxMixes);
+    cfg.layoutFromCli = cliInputs > 0 || cliMixes > 0;
+    nSlots = std::clamp(cliInputs > 0 ? cliInputs : in, 1, kMaxSlots);
+    nMixes = std::clamp(cliMixes > 0 ? cliMixes : mx, 1, kMaxMixes);
+    std::printf("Inputs: %d, mixes: %d\n", nSlots, nMixes);
   }
 
   // The network adapter for NDI has to be set before NDI starts, through its settings file.
@@ -372,6 +400,11 @@ int main(int argc, char** argv) {
         reply(res, true);
       });
 
+      // POST /api/layout  {"inputs":1..32,"mixes":1..8}: saved, and used from the next start (POST /api/restart)
+      svr.Post("/api/layout", [&](const httplib::Request& req, httplib::Response& res) {
+        sw.setLayout(body(req));
+        reply(res, true);
+      });
       // POST /api/restart: closes everything and starts the program again (to apply a network adapter change)
       svr.Post("/api/restart", [&](const httplib::Request&, httplib::Response& res) {
         res.set_content("{\"restarting\":true}", "application/json");
