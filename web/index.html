@@ -106,6 +106,11 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
     <div class="panel" style="margin-bottom:16px">
       <h2>External audio inputs (sound cards, Dante, AES67)</h2>
       <div class="sub">Sound from any recording device in Windows: Dante Virtual Soundcard, a desk's USB audio, an audio interface or line-in. <b>AES67</b> streams on the network (for example a Dante desk with AES67 turned on in Dante Controller, sending a multicast AES67 flow) are listed after the devices as <b>AES67: ...</b> and need no Dante Virtual Soundcard; a new stream can take up to a minute to appear. Each one is an <b>EXT</b> strip on the Audio tab, where you also choose its channel (or pair), fader and routes. <b>afv follows</b> makes its <b>afv</b> route follow a video input, for example a lectern mic that is only heard while the lectern camera is on air. For Dante Virtual Soundcard, set it to <b>WDM</b> (not ASIO) and run it at 48 kHz. A device that is unplugged or restarts is picked up again by itself.</div>
+      <div class="grid2" style="margin-bottom:6px">
+        <label>Network adapter for AES67</label><select id="aadp" title="The network connection the Dante / AES67 network is on"></select>
+        <label>Now using</label><span id="anow" class="sub" style="margin:0">-</span>
+      </div>
+      <div class="sub">On a PC with a separate Dante network connection, choose it here so AES67 streams are only looked for and received on that adapter. <b>Automatic</b> uses every adapter. A change applies at once: AES67 strips reconnect within a second or two, and the stream list fills again as the streams are announced (up to a minute).</div>
       <div id="extcfg"></div>
     </div>
     <div class="panel" style="margin-bottom:16px">
@@ -675,6 +680,14 @@ function renderNetwork(s){
     sel.innerHTML='<option value="">Automatic (every adapter)</option>'+n.adapters.filter(a=>a.up||a.id===n.adapter).map(a=>`<option value="${esc(a.id)}">${esc(adpLabel(a))}</option>`).join('')
       +(n.adapter&&!byId[n.adapter]?`<option value="${esc(n.adapter)}">${esc(n.adapterName)} (missing)</option>`:'');
     sel.value=n.adapter;$('#nrst').checked=n.restrict;}
+  const ak=JSON.stringify([n.adapters,n.aes67Adapter]),asel=$('#aadp');
+  if(ak!==asel.dataset.k&&document.activeElement!==asel){asel.dataset.k=ak;
+    asel.innerHTML='<option value="">Automatic (every adapter)</option>'+n.adapters.filter(a=>a.up||a.id===n.aes67Adapter).map(a=>`<option value="${esc(a.id)}">${esc(adpLabel(a))}</option>`).join('')
+      +(n.aes67Adapter&&!byId[n.aes67Adapter]?`<option value="${esc(n.aes67Adapter)}">${esc(n.aes67AdapterName)} (missing)</option>`:'');
+    asel.value=n.aes67Adapter||'';}
+  const anow=$('#anow');
+  setText(anow,!n.aes67Ip?'Every connected adapter':n.aes67Ip==='-'?`${n.aes67AdapterName} is not connected or has no IPv4 address: AES67 is not being received`:`${n.aes67AdapterName} (${n.aes67Ip})`);
+  anow.style.color=n.aes67Ip==='-'?'#ff9f43':'';
   setText($('#nnow'),n.activeIp?`NDI is limited to ${n.activeIp}${n.restrict?'; web control and stream inputs too (and this PC)':''}`:'NDI is using every adapter');
   let w=n.error||'';
   if(n.restartNeeded)w=(w?w+' ':'')+'Restart the program to use the chosen adapter.';
@@ -704,6 +717,7 @@ async function restartNow(msg){
   wait();
 }
 $('#nrestart').onclick=()=>restartNow($('#nmsg'));
+$('#aadp').onchange=e=>api('network',{aes67Adapter:e.target.value}).then(r=>{$('#aadp').dataset.k='';render(r);});
 
 // ---- number of inputs and mixes (applied at the next start)
 let layKey='';

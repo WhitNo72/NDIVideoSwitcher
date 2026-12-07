@@ -30,6 +30,12 @@ std::vector<Aes67Stream> aes67Streams();
 void aes67Start();
 bool isAes67Id(const std::string& id);
 
+// The network adapter AES67 streams are received on (and announcements listened for): its Windows id and friendly
+// name, as in netAdapters(). Both empty = every connected adapter. Takes effect at once: running strips reconnect.
+void aes67SetAdapter(const std::string& id, const std::string& name);
+// IPv4 address in use for AES67: "" = every adapter, "-" = the chosen adapter is not connected.
+std::string aes67AdapterIp();
+
 // Receives the stream until `stop` is set, reconnecting as needed. If an announced stream has the same name but a
 // new address (the sender restarted), that one is used. status(state, error): state is waiting | live | error.
 void aes67Receive(const std::string& id, const std::string& name, AudioRing& ring, std::atomic<int>& chL,

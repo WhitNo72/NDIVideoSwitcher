@@ -35,17 +35,44 @@ struct WsaInit {
 
 bool isMulticast(const in_addr& a) { return (ntohl(a.s_addr) >> 28) == 0xE; }
 
-// A UDP socket bound to `port` on every address, receiving `group` on every connected adapter. join() can be
-// called again to add adapters that came up later.
+// The network adapter AES67 uses (aes67SetAdapter). Both empty = every adapter. g_ifGen changes with the choice,
+// so sockets opened for the old one are reopened.
+std::mutex g_ifMu;
+std::string g_ifId, g_ifName;
+std::atomic<unsigned> g_ifGen{0};
+
+// IPv4 address of the chosen adapter: "" = every adapter, "-" = the chosen adapter is missing or has no address.
+std::string chosenIp(std::string* name = nullptr) {
+  std::string id, nm;
+  {
+    std::lock_guard<std::mutex> l(g_ifMu);
+    id = g_ifId;
+    nm = g_ifName;
+  }
+  if (name) *name = nm;
+  if (id.empty() && nm.empty()) return "";
+  const std::string ip = adapterIp(id, nm);
+  return ip.empty() ? "-" : ip;
+}
+
+std::string missingText(const std::string& name) {
+  return "The network adapter chosen for AES67 (" + (name.empty() ? std::string("unknown") : name) +
+         ") is not connected or has no IPv4 address.";
+}
+
+// A UDP socket on `port`, receiving `group` on one adapter (ifIp) or on every connected adapter (ifIp ""). join()
+// can be called again to add adapters that came up later.
 struct McastSocket {
   SOCKET s = INVALID_SOCKET;
   in_addr group{};
   bool mcast = false;
+  std::string ifIp;  // the adapter address it is bound to, "" = every adapter
   std::set<std::string> joined;
   LPFN_WSARECVMSG recvMsg = nullptr;
 
-  bool open(const std::string& addr, int port, std::string& err) {
+  bool open(const std::string& addr, int port, const std::string& iface, std::string& err) {
     close();
+    ifIp = iface;
     if (inet_pton(AF_INET, addr.c_str(), &group) != 1) {
       err = "\"" + addr + "\" is not an IPv4 address.";
       return false;
@@ -67,6 +94,12 @@ struct McastSocket {
     sa.sin_family = AF_INET;
     sa.sin_port = htons((u_short)port);
     sa.sin_addr.s_addr = htonl(INADDR_ANY);
+    // bound to the adapter's own address, Windows only hands this socket what arrives on that adapter
+    if (!ifIp.empty() && inet_pton(AF_INET, ifIp.c_str(), &sa.sin_addr) != 1) {
+      err = "\"" + ifIp + "\" is not an IPv4 address.";
+      close();
+      return false;
+    }
     if (bind(s, (sockaddr*)&sa, sizeof sa) != 0) {
       err = "Could not listen on UDP port " + std::to_string(port) + " (error " + std::to_string(WSAGetLastError()) + ").";
       close();
@@ -79,14 +112,19 @@ struct McastSocket {
     return true;
   }
 
-  // Joins the group on every connected adapter not joined yet (or on the default one if none is listed).
+  // Joins the group on the chosen adapter, or on every connected adapter not joined yet (or on the default one if
+  // none is listed).
   void join() {
     if (s == INVALID_SOCKET || !mcast) return;
     std::vector<std::string> ips;
-    for (const auto& a : netAdapters())
-      if (a.up)
-        for (const auto& ip : a.ips) ips.push_back(ip);
-    if (ips.empty()) ips.push_back("0.0.0.0");
+    if (!ifIp.empty()) {
+      ips.push_back(ifIp);
+    } else {
+      for (const auto& a : netAdapters())
+        if (a.up)
+          for (const auto& ip : a.ips) ips.push_back(ip);
+      if (ips.empty()) ips.push_back("0.0.0.0");
+    }
     for (const auto& ip : ips) {
       if (joined.count(ip)) continue;
       ip_mreq m{};
@@ -265,8 +303,22 @@ struct Sap {
     std::string err;
     std::vector<char> buf(65536);
     auto lastJoin = Clock::now();
-    while (!sock.open(kSapGroup, kSapPort, err)) std::this_thread::sleep_for(std::chrono::seconds(5));
+    unsigned gen = ~0u;
     for (;;) {
+      // (re)open on the chosen adapter: at the start, when the choice changes and when its address changes
+      const std::string ip = chosenIp();
+      if (gen != g_ifGen.load() || ip != sock.ifIp || sock.s == INVALID_SOCKET) {
+        if (gen != g_ifGen.load()) {  // another adapter: what was announced on the old one no longer applies
+          std::lock_guard<std::mutex> l(m);
+          streams.clear();
+        }
+        gen = g_ifGen.load();
+        sock.close();
+        if (ip == "-" || !sock.open(kSapGroup, kSapPort, ip, err)) {
+          std::this_thread::sleep_for(std::chrono::seconds(1));
+          continue;
+        }
+      }
       if (Clock::now() - lastJoin > std::chrono::seconds(5)) {  // adapters that came up since
         lastJoin = Clock::now();
         sock.join();
@@ -364,6 +416,18 @@ bool isAes67Id(const std::string& id) { return id.rfind("aes67:", 0) == 0; }
 
 void aes67Start() { sap().start(); }
 
+void aes67SetAdapter(const std::string& id, const std::string& name) {
+  {
+    std::lock_guard<std::mutex> l(g_ifMu);
+    if (id == g_ifId && name == g_ifName) return;
+    g_ifId = id;
+    g_ifName = name;
+  }
+  g_ifGen++;
+}
+
+std::string aes67AdapterIp() { return chosenIp(); }
+
 std::vector<Aes67Stream> aes67Streams() {
   sap().start();
   return sap().list();
@@ -387,9 +451,17 @@ void aes67Receive(const std::string& id, const std::string& name, AudioRing& rin
       pause(2000);
       continue;
     }
+    std::string ifName;
+    const std::string ifIp = chosenIp(&ifName);
+    const unsigned gen = g_ifGen.load();
+    if (ifIp == "-") {
+      status("waiting", missingText(ifName));
+      pause(2000);
+      continue;
+    }
     McastSocket sock;
     std::string err;
-    if (!sock.open(st.addr, st.port, err)) {
+    if (!sock.open(st.addr, st.port, ifIp, err)) {
       status("waiting", err);
       pause(2000);
       continue;
@@ -398,6 +470,7 @@ void aes67Receive(const std::string& id, const std::string& name, AudioRing& rin
     devCh = chans;
     devRate = st.rate;
     status("waiting", "Waiting for audio from " + st.addr + ":" + std::to_string(st.port) +
+                          (ifIp.empty() ? std::string() : " on " + ifName + " (" + ifIp + ")") +
                           " (is the stream sending, and is multicast reaching this PC?).");
 
     bool live = false, haveSeq = false;
@@ -408,8 +481,10 @@ void aes67Receive(const std::string& id, const std::string& name, AudioRing& rin
     bool moved = false;
     while (!stop && !moved) {
       const auto now = Clock::now();
+      if (g_ifGen.load() != gen) break;  // another adapter was chosen: reopen on it
       if (now - lastCheck > std::chrono::seconds(5)) {
         lastCheck = now;
+        if (chosenIp() != ifIp) break;  // the chosen adapter's address changed (or it went away)
         sock.join();
         Aes67Stream again;  // the sender moved the stream to a new address: reopen there
         if (resolve(id, name, again) && again.id != st.id) moved = true;

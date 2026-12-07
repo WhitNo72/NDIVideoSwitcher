@@ -10,6 +10,7 @@ All notable changes to Mini Switcher are recorded here. The format follows [Keep
   - Streams are found from their SAP announcements and listed with the sound devices as `AES67: <name>`. L16 and L24 audio, any rate, up to 64 channels.
   - Received on every network adapter. Lost packets are filled with silence to keep the timing. Clock drift is absorbed by the input buffer, so the PTP clock is not needed.
   - A strip reconnects by itself, and follows a stream by name if the sender restarts at a new address.
+  - **Network adapter for AES67** (Inputs → External audio inputs): receive only on the Dante network's adapter, separately from the NDI adapter. Applies at once. API: `"aes67Adapter"` in `POST /api/network`.
 - **Adjustable number of inputs and mixes**: up to 32 inputs and 8 mixes, still 8 and 2 by default.
   - Set on the Outputs tab (**Inputs and mixes**), in `switcher.json` (`"layout"`), or for one run with `--inputs` / `--mixes`. A change takes effect at the next start, and **Restart now** applies it straight away.
   - The web page, the multiview (which arranges its tiles to fit) and the Companion module follow the numbers by themselves.

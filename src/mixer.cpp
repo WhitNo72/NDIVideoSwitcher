@@ -14,6 +14,7 @@
 #include <shlobj.h>
 #include <knownfolders.h>
 
+#include "aes67.h"
 #include "netif.h"
 #include "winperf.h"
 
@@ -821,6 +822,14 @@ void Switcher::setNetwork(const json& j) {
       if (netName_.empty()) netId_.clear();  // unknown adapter: back to all of them
     }
     if (j.contains("restrict") && j["restrict"].is_boolean()) netRestrict_ = j["restrict"].get<bool>();
+    if (j.contains("aes67Adapter") && j["aes67Adapter"].is_string()) {
+      aesId_ = j["aes67Adapter"].get<std::string>();
+      aesName_.clear();
+      for (auto& a : netAdapters())
+        if (a.id == aesId_) aesName_ = a.name;
+      if (aesName_.empty()) aesId_.clear();  // unknown adapter: back to all of them
+      aes67SetAdapter(aesId_, aesName_);
+    }
   }
   save();
 }
@@ -832,13 +841,15 @@ bool Switcher::webAllowed(const std::string& localAddr) {
 }
 
 json Switcher::networkJson() {
-  std::string id, name;
+  std::string id, name, aesId, aesName;
   bool restrict;
   {
     std::lock_guard<std::mutex> l(netMu_);
     id = netId_;
     name = netName_;
     restrict = netRestrict_;
+    aesId = aesId_;
+    aesName = aesName_;
   }
   json list = json::array();
   for (auto& a : netAdapters())
@@ -848,7 +859,8 @@ json Switcher::networkJson() {
   const bool restart = id.empty() ? !cfg_.netIp.empty() : (want.empty() ? false : want != cfg_.netIp);
   return {{"adapters", list}, {"adapter", id}, {"adapterName", name}, {"restrict", restrict},
           {"activeIp", cfg_.netIp}, {"chosenIp", want}, {"restartNeeded", restart},
-          {"error", cfg_.netError}};
+          {"error", cfg_.netError}, {"aes67Adapter", aesId}, {"aes67AdapterName", aesName},
+          {"aes67Ip", aes67AdapterIp()}};
 }
 
 void Switcher::setLayout(const json& j) {
@@ -1616,7 +1628,8 @@ void Switcher::save() {
   }
   {
     std::lock_guard<std::mutex> nl(netMu_);
-    j["network"] = {{"adapter", netId_}, {"adapterName", netName_}, {"restrict", netRestrict_}};
+    j["network"] = {{"adapter", netId_}, {"adapterName", netName_}, {"restrict", netRestrict_},
+                    {"aes67Adapter", aesId_}, {"aes67AdapterName", aesName_}};
   }
   std::ofstream(cfg_.configPath) << j.dump(2);
 }
@@ -1746,6 +1759,9 @@ void Switcher::load() {
     if (j.contains("network") && j["network"].is_object()) {
       netId_ = j["network"].value("adapter", std::string());
       netName_ = j["network"].value("adapterName", std::string());
+      aesId_ = j["network"].value("aes67Adapter", std::string());
+      aesName_ = j["network"].value("aes67AdapterName", std::string());
+      aes67SetAdapter(aesId_, aesName_);
       netRestrict_ = j["network"].value("restrict", false);
     }
     if (j.contains("lt")) lt_.set(j["lt"]);
