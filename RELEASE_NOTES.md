@@ -1,44 +1,39 @@
-# Mini Switcher 3.0.1
+# Mini Switcher 3.1.0
 
-This update brings three things:
-- Sound from a Dante desk straight over the network, without Dante Virtual Soundcard.
-- More inputs and mixes when you need them.
-- A download that has everything included.
-
-Everything else works as before, and a new install still starts with 8 inputs and 2 mixes.
+This update makes the **Lower third** tab much easier to use, especially for a volunteer during a service. Nothing else about how the switcher works has changed, and all your settings carry over.
 
 ## What's new
 
-### Dante audio without Dante Virtual Soundcard (AES67)
-Most Dante desks and cards can also send their audio as **AES67**, an open standard that the switcher can now receive directly. This includes a Yamaha desk with an NY64-D card and a Behringer Wing with a WING-DANTE card.
+### A simpler Lower third tab
+The tab now walks you through three steps, and only shows the settings you need:
 
-1. In Dante Controller, open the desk's **Device View**. On the **AES67 Config** tab, set **AES67 Mode** to **Enabled**, then reboot the desk when asked. If there is no AES67 Config tab, the desk does not support AES67.
-2. Still in Device View, create a **multicast transmit flow**, tick **AES67 flow**, and choose the channels to send. A flow holds up to 8 channels.
-3. In the switcher, go to **Inputs → External audio inputs** and pick the stream for an EXT strip. AES67 streams are listed after the sound cards as **AES67: …**. A new stream can take up to a minute to appear.
+1. **What to show**: pick **Name and title**, **Picture (PNG)** or **Video input**.
+2. **The content**:
+   - For a name, type the name and title.
+   - For a picture, choose it or press **Upload PNG…**.
+   - For a video input, choose the input.
+3. **Position**: bottom left or bottom right, and how far from the edges.
 
-- The desk's normal Dante routing keeps working at the same time.
-- The switcher does not appear in Dante Controller, and there is nothing to patch to it there. You choose the channel or pair on the strip, like a sound card.
-- If the desk restarts, the strip reconnects by itself.
-- This only receives sound. The mixes are not sent back onto the Dante network.
+The colours are tucked away under **Colours**. **Default colours** puts them back if they get changed by mistake.
 
-### Choose the network for Dante / AES67
-If the Dante network has its own network connection on the switcher PC, choose it under **Network adapter for AES67** in the same panel. The switcher then only listens for AES67 on that connection. This is separate from the NDI network setting, so Dante and NDI can be on different connections. The change works at once, with no restart.
+### See it before it goes on air
+A **preview** on the right shows the lower third at its real size and position, even before you apply the changes. It is a guide only, not the live picture.
 
-### More inputs and mixes
-The switcher can now have up to **32 inputs** and **8 mixes**. Set the numbers on **Outputs → Inputs and mixes**, press **Apply**, then **Restart now**. The outputs stop for a few seconds.
+### Clear "on air" buttons
+Each mix has its own **On air** button, which turns amber while the lower third is showing.
+- If you have edited the lower third and forgotten to apply it, pressing the button applies your changes first, so the right name goes on air.
+- The LT buttons on the Switcher tab and in Companion work as before.
 
-- The web page, the multiview and Companion all adjust to the new numbers by themselves.
-- If you go back to fewer inputs or mixes, their settings are kept and return when you add them again.
-- Each extra mix is a complete output and adds about as much work for the PC as the first one. Each NDI input also has to be decoded. **Try a bigger setup on the church PC before using it in a service**, and watch the underrun counters on the Audio tab.
+### No more guessing whether changes are saved
+After you edit something, the tab says **Changes not applied yet** until you press **Apply changes** (or Enter). **Undo changes** brings back what is on air now.
 
-### Everything included in the download
-The installer and the portable zip now include **ffmpeg**, so streaming, recording and RTMP / SRT stream inputs work straight away. **Spout** inputs are also built in. There is nothing extra to download.
+### Recent names
+Every name you apply is remembered under **Recent**. Click it to put it back, ready for next week's speaker. Click × to remove a name. The list is kept in that browser, so each operator's computer has its own.
 
 ## Good to know
 
-- **Upgrading from 2.0.x:** install over the top. All your settings carry over, and you keep 8 inputs and 2 mixes until you change them.
-- **ffmpeg:** if you had put your own `ffmpeg.exe` next to the switcher, the installer replaces it with the included one.
-- **Companion:** install the updated Companion module too, so its buttons and presets follow the number of inputs and mixes.
-- **The included ffmpeg** is licensed under the GPL. Its licence and source details are in `THIRD-PARTY.txt`.
+- **Upgrading:** install over the top. Your lower third, graphics and other settings carry over.
+- **Upgrading from 2.0.x?** Also read the [3.0.1 notes](https://git.whitlabs.org/whitno72/VideoSwitcher/src/tag/V3.0.1/RELEASE_NOTES.md): they cover Dante / AES67 audio, more inputs and mixes, and ffmpeg included in the download.
+- **Companion:** the module has not changed, so there is no need to reinstall it. Its version number is now 3.1.0 to match. The README now explains how to build the module package yourself.
 
-The full list of changes is in the [changelog](https://git.whitlabs.org/whitno72/VideoSwitcher/src/tag/V3.0.1/CHANGELOG.md).
+The full list of changes is in the [changelog](https://git.whitlabs.org/whitno72/VideoSwitcher/src/tag/V3.1.0/CHANGELOG.md).

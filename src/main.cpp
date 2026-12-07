@@ -362,9 +362,15 @@ int main(int argc, char** argv) {
         reply(res, sw.setExtAudio(std::stoi(req.matches[1]), body(req)));
       });
 
-      // PNG lower-third graphics: GET list, POST raw PNG bytes to /api/graphic?name=file.png
+      // PNG lower-third graphics: GET list, POST raw PNG bytes to /api/graphic?name=file.png, GET the same URL to read one
       svr.Get("/api/graphics", [&](const httplib::Request&, httplib::Response& res) {
         res.set_content(json(sw.graphics()).dump(), "application/json");
+      });
+      svr.Get("/api/graphic", [&](const httplib::Request& req, httplib::Response& res) {
+        std::string data;
+        if (!sw.readGraphic(req.get_param_value("name"), data)) { res.status = 404; return; }
+        res.set_header("Cache-Control", "no-cache");
+        res.set_content(data, "image/png");
       });
       svr.Post("/api/graphic", [&](const httplib::Request& req, httplib::Response& res) {
         bool ok = sw.saveGraphic(req.get_param_value("name"), req.body);

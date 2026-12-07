@@ -83,6 +83,7 @@ class Switcher {
   bool setInput(int slot, const nlohmann::json& j);  // {label, source, fit, blur, gain, ...}
   std::vector<std::string> graphics() { return lt_.graphics(); }
   bool saveGraphic(const std::string& name, const std::string& data) { return lt_.saveGraphic(name, data); }
+  bool readGraphic(const std::string& name, std::string& data) { return lt_.readGraphic(name, data); }
 
   // JPEG preview, 16:9 with the source letterboxed. kind: pgm|pvw|in. width 64..1280, quality 20..95.
   std::vector<uint8_t> thumb(const std::string& kind, int idx, int width = 320, int quality = 60);

@@ -253,6 +253,14 @@ std::vector<std::string> LowerThird::graphics() {
   return v;
 }
 
+bool LowerThird::readGraphic(const std::string& name, std::string& data) {
+  if (!safeName(name) || !isPng(name)) return false;
+  std::ifstream in(graphicsDir_ + "/" + name, std::ios::binary);
+  if (!in) return false;
+  data.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  return true;
+}
+
 bool LowerThird::saveGraphic(const std::string& name, const std::string& data) {
   if (!safeName(name) || !isPng(name) || data.size() < 8 || data.size() > 30 * 1024 * 1024) return false;
   if (data.compare(1, 3, "PNG") != 0) return false;  // PNG signature check

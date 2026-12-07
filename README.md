@@ -13,9 +13,23 @@ A small NDI video switcher in the spirit of the Vizrt Vizrt Mini S.
 - **Bitfocus Companion module** (actions, feedbacks, variables, presets)
 
 
-### Using a video input as the lower third
+## Lower third
 
-In the **Lower third** tab, set **Source** to the input that carries your graphics and press **Apply**. Then use **Show / Hide on Mix 1 / Mix 2** (or the LT button on each mix, or the Companion LT button) to put it on or take it off a mix. A video input is laid over the whole frame and fades in and out. If the source carries alpha (NDI BGRA, as sent by CasparCG, OBS with the DistroAV plugin, vMix and similar), only the graphic shows; a source without alpha is shown opaque, so it needs to be a key/fill feed. Audio from that input follows the lower third (set its route to `off` if you do not want it). Set Source back to **Built-in** to return to the text strap or PNG. The downstream key (DSK) is a separate layer, so you can run both at once.
+There is one lower third. Each mix shows or hides it on its own, with a slide or fade. Set it up on the **Lower third** tab in three steps:
+
+1. **What to show**:
+   - **Name and title**: the built-in two-line strap.
+   - **Picture (PNG)**: your own graphic with transparency.
+   - **Video input**: for example an NDI graphics feed.
+2. **The content**. Only the settings for your choice are shown.
+   - **Name and title**: type the name and an optional title. Names you have applied are listed under **Recent**; click one to use it again, or × to remove it. Recent names are kept in that browser. **Colours** opens the accent, background and text colours and the background opacity; **Default colours** puts them back.
+   - **Picture**: choose a PNG, or press **Upload PNG…** to add one. Draw it on a 1920 × 1080 canvas with a transparent background. **Strap** slides it in at its drawn size, at the position in step 3. **Full screen** fades it in over the whole frame.
+   - **Video input**: choose the input. It covers the whole frame and fades in and out. If it carries alpha (NDI BGRA, as sent by CasparCG, OBS with the DistroAV plugin, vMix and similar; marked "alpha" in the list), only the graphic shows. A source without alpha is shown solid, so it needs to be a key/fill feed. Its sound follows the lower third; set its route to `off` if you do not want it.
+3. **Position** (text and PNG straps): bottom left or bottom right, and the distance from the side and from the bottom, in pixels on a 1920 × 1080 frame. Smaller and larger outputs scale with it.
+
+Press **Apply changes**, or Enter in a text box. Until you do, the status next to the button says the changes are not applied, and **Undo changes** brings back what is on air. The **Preview** on the right shows the size and position from the settings, including changes not yet applied. It is a guide, not the live picture.
+
+The **On air** buttons show or hide the lower third on each mix and light up amber while it is shown. If there are changes not yet applied, they are applied first. The LT button on each mix on the Switcher tab and the Companion LT button do the same. The downstream key (DSK) is a separate layer, so you can run both at once.
 
 ## Multiview
 
@@ -175,7 +189,7 @@ Open `http://localhost:8080` (or `http://<this-pc>:8080` from another device). A
 ## Package From Source
 
 ```
-powershell.exe -ExecutionPolicy Bypass -File "./package.ps1" -Version 2.0.1
+powershell.exe -ExecutionPolicy Bypass -File "./package.ps1" -Version 3.1.0
 ```
 
 The package always includes the Spout input (compiled from `./Spout2-master`) and `ffmpeg.exe` (copied from `./ffmpeg.exe`), so streaming, recording and Spout work with nothing else to install. Use `-Spout` and `-Ffmpeg` to take them from somewhere else.
@@ -195,7 +209,7 @@ All POST bodies are JSON; every call returns the full state. Mixes are `1..` the
 | `POST /api/mix/{m}/ftb` and `/lt` | `{"on":true}`, `{"on":"toggle"}` or `{}` to toggle |
 | `POST /api/mix/{m}/dsk` | `{"input":5}` sets the key source, `{"on":true\|false\|"toggle"}` switches it, `{}` toggles |
 | `POST /api/mix/{m}/audio` | `{"volume":0..4}`, `{"mute":true\|false\|"toggle"}`, `{"delayMs":0..500}`; `{}` toggles mute |
-| `POST /api/lt` | `{"line1","line2","accent","bg","text","bgAlpha","position","marginX","marginBottom","graphic":"file.png","mode":"strap"\|"fullscreen","input":0..8}` |
+| `POST /api/lt` | `{"line1","line2","accent","bg","text","bgAlpha","position","marginX","marginBottom","graphic":"file.png","mode":"strap"\|"fullscreen","input":0..inputs}`. `"input"` above 0 makes that video input the lower third; `"graphic":""` with `"input":0` is the text strap |
 | `POST /api/input/{slot}` | `{"label","source","fit":"fit"\|"fill"\|"stretch"\|"blur","blur":0..100,"gain":0..4,"pan":-1..1,"mute":true\|false\|"toggle","chan":"auto"\|"1"\|"2"\|"3-4"\|"5-6"\|"7-8","delayMs":0..500,"route":{"1":"afv"\|"on"\|"off","2":"afv"}}` |
 | `POST /api/input/{slot}/usb` | `{"action":"start"\|"stop","id","width","height","fps","mirror","audioId"}`: USB camera (`width`/`height`/`fps` 0 = automatic, `audioId` "" = no sound). Cameras and their formats are listed in the state as `usbCameras`, sound devices as `audioDevices` |
 | `GET /api/meters` | audio peaks: `{"inputs":[[l,r]...],"mixes":[[l,r,limiterDb]...]}` (poll about 10 Hz) |
@@ -207,6 +221,7 @@ All POST bodies are JSON; every call returns the full state. Mixes are `1..` the
 | `POST /api/restart` | Closes the program and starts it again with the same command line (about a second, then the outputs come back) |
 | `GET /api/graphics` | list of PNG files |
 | `POST /api/graphic?name=lt.png` | raw PNG bytes in the body (upload) |
+| `GET /api/graphic?name=lt.png` | the PNG file (used by the web page's preview) |
 | `GET /api/thumb/{pgm\|pvw\|in}/{n}?w=320&q=60` | JPEG preview, 16:9 letterboxed; `w` 64-1280 (width), `q` 20-95 (quality) |
 
 Quick test: `curl -X POST http://localhost:8080/api/mix/1/lt` toggles the lower third on mix 1.
@@ -228,3 +243,20 @@ If the module does not appear, open the Companion log with debug switched on. Th
 Most dropdowns can be switched to an expression in Companion 5, for example to choose the input from a local variable. Text fields for the lower third accept variables.
 
 Companion's **Generic HTTP** module also works against the REST endpoints above.
+
+### Build the Companion module package from source
+
+The steps above run the module straight from its folder. To make a single package file instead, for example to install it on another Companion machine without a developer folder:
+
+1. Install **Node.js 22.14 or newer** (the version in `package.json` under `engines`).
+2. Open a terminal in `companion-module-minis-switcher` and run:
+
+   ```
+   npm install
+   npm run package
+   ```
+
+   `npm install` downloads the module library and the build tools (`@companion-module/tools`). `npm run package` checks the module, bundles it with everything it needs, and writes `minis-switcher-<version>.tgz` in the same folder. The version comes from `package.json`, so change it there before building a new release. The `pkg` folder it leaves behind is the unpacked copy; both are ignored by git.
+3. In Companion, open the **Modules** page, choose **Import module package**, and select the `.tgz` file. Then add or update the **Mini Switcher** connection as in step 4 above.
+
+Rebuild and import the package again whenever `main.js` changes. Developer modules (above) are easier while you are changing the module, because Companion reloads them by itself.

@@ -44,6 +44,7 @@ class LowerThird {
   int inputSlot() const { return input_; }  // 0 = built-in strap/PNG, 1..nSlots = a video input is the lower third
   std::vector<std::string> graphics();                              // PNG files available
   bool saveGraphic(const std::string& name, const std::string& data);  // upload a PNG
+  bool readGraphic(const std::string& name, std::string& data);        // the PNG file, for the web preview
 
  private:
   bool loadPng(const std::string& name, Frame& out);

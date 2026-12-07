@@ -2,6 +2,28 @@
 
 All notable changes to Mini Switcher are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [semantic versioning](https://semver.org/).
 
+## [3.1.0] - 2026-12-07
+
+### Changed
+
+- **Lower third tab redesigned** to be easier to use:
+  - **What to show** is one choice: name and title, picture (PNG) or video input. Only the settings for that choice are shown.
+  - Settings are grouped in numbered steps; the colours are folded away under **Colours**, with **Default colours** to reset them.
+  - Changes are marked as not applied until **Apply changes** (or Enter). **Undo changes** returns to what is on air.
+  - **On air** buttons for each mix, which light up while the lower third is shown and apply any pending changes first.
+  - A **preview** of the strap, PNG or input at its size and position, including changes not yet applied.
+  - **Recent** names: names that have been applied are listed for one-click reuse (kept in the browser).
+  - PNG upload is a button next to the picture list, and reports a failed upload.
+
+### Added
+
+- `GET /api/graphic?name=file.png` returns an uploaded PNG graphic (used by the preview).
+- README: how to build and package the Companion module from source (`npm run package`) and import it into Companion.
+
+### Other
+
+- Companion module version set to 3.1.0. The module itself is unchanged.
+
 ## [3.0.1] - 2026-12-07
 
 ### Added

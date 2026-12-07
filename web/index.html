@@ -73,6 +73,32 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
 .dc{display:contents}.dc.hide{display:none}
 .tag{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.06em;padding:2px 6px;border-radius:4px;background:#252c36;color:var(--mut);margin-left:6px}
 .tag.on{background:var(--pvw);color:#fff}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden;flex-wrap:wrap}
+.seg button{background:#0f1318;border:0;border-right:1px solid var(--line);color:var(--mut);padding:9px 16px;cursor:pointer;font-size:13px}
+.seg button:last-child{border-right:0}.seg button:hover{color:var(--txt)}
+.seg button.sel{background:var(--acc);color:#fff;font-weight:600}
+.ltwrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,440px);gap:16px;align-items:start}
+@media(max-width:900px){.ltwrap{grid-template-columns:1fr}}
+.ltwrap h3{margin:18px 0 8px;font-size:13px;color:var(--mut);text-transform:uppercase;letter-spacing:.08em}
+.ltwrap .grid2{grid-template-columns:140px minmax(0,1fr)}
+.ltwrap .grid2 input[type=text],.ltwrap .grid2 select{width:100%;max-width:420px;box-sizing:border-box}
+.ltwrap .grid2 .seg{justify-self:start}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;background:#252c36;border:1px solid var(--line);border-radius:14px;font-size:12px;color:var(--txt);overflow:hidden}
+.chip button{background:none;border:0;color:inherit;cursor:pointer;padding:5px 10px;font-size:12px}
+.chip button+button{padding:5px 8px 5px 2px;color:var(--mut)}.chip button+button:hover{color:var(--pgm)}
+details.ltsty summary{cursor:pointer;color:var(--mut);margin:14px 0 8px;font-size:13px}
+.onair{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+.onair button{padding:14px 8px;text-align:center;line-height:1.3}
+.onair button small{display:block;font-weight:400;font-size:11px;opacity:.85}
+.ltpv{position:relative;container-type:inline-size;aspect-ratio:16/9;background:linear-gradient(160deg,#3a4a5c,#1b232d 60%,#11161c);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.ltpv .ps{position:absolute;display:flex;height:calc(170*100cqw/1920);min-width:calc(520*100cqw/1920)}
+.ltpv .ps i{flex:0 0 calc(14*100cqw/1920)}
+.ltpv .ps div{flex:1;display:flex;flex-direction:column;justify-content:center;padding:0 calc(36*100cqw/1920);white-space:nowrap;font-family:'Segoe UI',system-ui,sans-serif}
+.ltpv .ps b{font-size:calc(58*100cqw/1920);line-height:1.15}.ltpv .ps span{font-size:calc(36*100cqw/1920);line-height:1.3}
+.ltpv img{position:absolute}.ltpv img.full{inset:0;width:100%;height:100%}
+.ltpv .pmsg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mut);font-size:12px;text-align:center;padding:20px}
+.ltstat{font-size:12px;color:var(--mut)}.ltstat.dirty{color:#e5a000}
 </style>
 </head>
 <body>
@@ -167,25 +193,60 @@ td img{width:96px;aspect-ratio:16/9;background:#000;display:block}
     </div>
   </section>
   <section id="graphics" class="hide">
+    <div class="ltwrap">
     <div class="panel">
       <h2>Lower third</h2>
-      <div class="sub">One lower third, shown or hidden on each mix independently. Use the built-in text strap, a PNG with transparency (authored for a 1920-wide canvas), or a video input. A video input is laid over the whole frame and fades in and out; it is keyed if it carries alpha, otherwise it is shown opaque. The text and PNG settings below apply to the built-in source. The downstream key (DSK) is chosen on each mix on the Switcher tab.</div>
-      <div class="grid2">
-        <label>Source</label><select id="lsrc"></select>
-        <label>Graphic</label><select id="lgfx"><option value="">(built-in text strap)</option></select>
-        <label>PNG upload</label><input type="file" id="lup" accept="image/png">
-        <label>PNG mode</label><select id="lmode"><option value="strap">Strap (slides in)</option><option value="fullscreen">Full screen (fades)</option></select>
-        <label>Line 1</label><input type="text" id="l1">
-        <label>Line 2</label><input type="text" id="l2">
-        <label>Accent</label><input type="color" id="lacc">
-        <label>Background</label><input type="color" id="lbg">
-        <label>Text</label><input type="color" id="ltx">
-        <label>Background opacity</label><input type="range" min="0" max="1" step="0.05" id="lal">
-        <label>Position</label><select id="lpos"><option value="left">Bottom left</option><option value="right">Bottom right</option></select>
-        <label>Side margin (px)</label><input type="number" id="lmx" min="0" max="600">
-        <label>Bottom margin (px)</label><input type="number" id="lmb" min="0" max="600">
+      <div class="sub">Set up the lower third here, then put it on air with the buttons on the right (or the LT button on each mix, or Companion). There is one lower third; each mix shows or hides it on its own.</div>
+      <h3>1. What to show</h3>
+      <div class="seg" id="lkind"><button data-k="text">Name and title</button><button data-k="png">Picture (PNG)</button><button data-k="video">Video input</button></div>
+      <div id="lk-text" class="lk">
+        <h3>2. Text</h3>
+        <div class="grid2">
+          <label for="l1">Name (line 1)</label><input type="text" id="l1" placeholder="e.g. Jane Smith">
+          <label for="l2">Title (line 2)</label><input type="text" id="l2" placeholder="optional, e.g. Youth Pastor">
+          <label>Recent</label><div class="chips" id="lrecent"></div>
+        </div>
+        <details class="ltsty"><summary>Colours</summary>
+          <div class="grid2">
+            <label for="lacc">Accent bar</label><input type="color" id="lacc">
+            <label for="lbg">Background</label><input type="color" id="lbg">
+            <label for="ltx">Text</label><input type="color" id="ltx">
+            <label for="lal">Background opacity</label><span><input type="range" min="0" max="1" step="0.05" id="lal" style="vertical-align:middle"> <span id="lalv" class="ltstat"></span></span>
+            <span></span><span><button class="btn sm" id="lcolreset">Default colours</button></span>
+          </div>
+        </details>
       </div>
-      <div class="row" id="ltbtns"><button class="btn auto" id="lapply">Apply</button></div>
+      <div id="lk-png" class="lk">
+        <h3>2. Picture</h3>
+        <div class="grid2">
+          <label for="lgfx">Picture</label><span class="row" style="margin:0"><select id="lgfx" style="flex:1;min-width:0;max-width:300px"></select><label class="btn sm" style="cursor:pointer">Upload PNG…<input type="file" id="lup" accept="image/png" hidden></label></span>
+          <label>Show as</label><div class="seg" id="lmode"><button data-k="strap">Strap (slides in)</button><button data-k="fullscreen">Full screen (fades)</button></div>
+        </div>
+        <div class="sub" style="margin-top:8px">Make PNGs on a 1920 × 1080 canvas with a transparent background. A strap is the size you drew it and sits at the position below; a full-screen picture covers the whole frame.</div>
+      </div>
+      <div id="lk-video" class="lk">
+        <h3>2. Video input</h3>
+        <div class="grid2"><label for="lsrc">Input</label><select id="lsrc"></select></div>
+        <div class="sub" style="margin-top:8px">The input covers the whole frame and fades in and out. If it carries alpha (marked "alpha", for example NDI from CasparCG, vMix or OBS with DistroAV) only the graphic shows; otherwise it is shown solid. Its sound follows the lower third unless its route is off.</div>
+      </div>
+      <div id="lk-pos">
+        <h3>3. Position</h3>
+        <div class="grid2">
+          <label>Side</label><div class="seg" id="lpos"><button data-k="left">Bottom left</button><button data-k="right">Bottom right</button></div>
+          <label for="lmx">From the side</label><span><input type="number" id="lmx" min="0" max="600" style="width:80px"> <span class="ltstat">px (at 1920 × 1080)</span></span>
+          <label for="lmb">From the bottom</label><span><input type="number" id="lmb" min="0" max="600" style="width:80px"> <span class="ltstat">px</span></span>
+        </div>
+      </div>
+      <div class="row" style="margin-top:18px"><button class="btn auto" id="lapply">Apply changes</button><button class="btn" id="lundo">Undo changes</button><span class="ltstat" id="lstat"></span></div>
+    </div>
+    <div class="panel">
+      <h2>On air</h2>
+      <div class="sub">Show or hide the lower third on each mix. Changes not yet applied are applied first.</div>
+      <div class="onair" id="ltbtns"></div>
+      <h3>Preview</h3>
+      <div class="ltpv" id="lpv"></div>
+      <div class="sub" style="margin-top:6px">A guide to size and position from the settings on the left, including changes not yet applied. It is not the live picture.</div>
+    </div>
     </div>
   </section>
 </main>
@@ -282,8 +343,8 @@ function render(s){
   }
   renderInputs(s);
   const lk=JSON.stringify(s.lt)+JSON.stringify(s.inputs.map(i=>[i.label,i.alpha]));
-  if(lk!==ltKey&&!$('#graphics').contains(document.activeElement)){ltKey=lk;fillLt();}
-  for(const mx of s.mixes){const b=$('#lt'+mx.id);b.classList.toggle('ltlit',mx.lt);b.textContent=(mx.lt?'Hide on Mix ':'Show on Mix ')+mx.id;}
+  if(lk!==ltKey&&!ltDirty){ltKey=lk;fillLt();}
+  for(const mx of s.mixes){const b=$('#lt'+mx.id);b.classList.toggle('ltlit',mx.lt);b.innerHTML=`Mix ${mx.id}<small>${mx.lt?'ON AIR - click to hide':'Hidden - click to show'}</small>`;}
   renderAudio(s);
   renderOutput(s);
   renderLayout(s);
@@ -440,26 +501,98 @@ function renderUsb(s,inp){
   if(u.active&&u.audioId&&u.audioState!=='live')t+=` - sound: ${u.audioError||u.audioState}`;
   setText($(`#us${i}st`),t);
 }
+// ---- lower third tab: choose what to show, edit it, apply, then show/hide it per mix
+const LT_DEF={accent:'#e5484d',bg:'#101820',text:'#ffffff',bgAlpha:0.85};
+let ltDirty=false, ltForm=null, ltImgs=[];
+const ltKind=l=>l.input>0?'video':(l.graphic?'png':'text');
+const segVal=id=>{const b=$(`#${id} button.sel`);return b?b.dataset.k:'';};
+function segSet(id,k){$(`#${id}`).querySelectorAll('button').forEach(b=>b.classList.toggle('sel',b.dataset.k===k));}
+// The form as an /api/lt body
+function ltBody(){
+  const k=ltForm.kind;
+  return {line1:$('#l1').value,line2:$('#l2').value,accent:$('#lacc').value,bg:$('#lbg').value,text:$('#ltx').value,
+    bgAlpha:+$('#lal').value,position:segVal('lpos'),marginX:+$('#lmx').value||0,marginBottom:+$('#lmb').value||0,
+    mode:segVal('lmode')||'strap',graphic:k==='png'?$('#lgfx').value:'',input:k==='video'?+$('#lsrc').value:0};
+}
+function ltMark(d){ltDirty=d;const s=$('#lstat');s.classList.toggle('dirty',d);
+  s.textContent=d?'Changes not applied yet (Enter applies)':'Up to date';$('#lapply').disabled=!d;$('#lundo').disabled=!d;
+  $('#lapply').style.opacity=$('#lundo').style.opacity=d?'':'.5';ltShowParts();ltPreview();}
+function ltShowParts(){
+  const k=ltForm.kind;
+  for(const p of ['text','png','video'])$('#lk-'+p).classList.toggle('hide',p!==k);
+  $('#lk-pos').classList.toggle('hide',k==='video'||(k==='png'&&segVal('lmode')==='fullscreen'));
+  $('#lalv').textContent=Math.round(+$('#lal').value*100)+'%';
+}
 function fillLt(){
-  const l=S.lt;$('#l1').value=l.line1;$('#l2').value=l.line2;$('#lacc').value=l.accent.toLowerCase();
+  const l=S.lt;ltForm={kind:ltKind(l)};
+  segSet('lkind',ltForm.kind);
+  $('#l1').value=l.line1;$('#l2').value=l.line2;$('#lacc').value=l.accent.toLowerCase();
   $('#lbg').value=l.bg.toLowerCase();$('#ltx').value=l.text.toLowerCase();$('#lal').value=l.bgAlpha;
-  $('#lpos').value=l.position;$('#lmx').value=l.marginX;$('#lmb').value=l.marginBottom;
-  $('#lsrc').innerHTML='<option value="0">Built-in (text strap / PNG)</option>'+S.inputs.map(i=>`<option value="${i.slot}">Input ${i.slot}: ${esc(i.label)}${i.alpha?' (alpha)':''}</option>`).join('');
-  $('#lsrc').value=l.input;$('#lmode').value=l.mode;$('#lgfx').value=l.graphic;
+  segSet('lpos',l.position);$('#lmx').value=l.marginX;$('#lmb').value=l.marginBottom;segSet('lmode',l.mode);
+  $('#lsrc').innerHTML=S.inputs.map(i=>`<option value="${i.slot}">Input ${i.slot}: ${esc(i.label)}${i.alpha?' (alpha)':''}</option>`).join('');
+  $('#lsrc').value=l.input>0?l.input:((S.inputs.find(i=>i.alpha)||S.inputs[0]||{}).slot||1);
+  if(l.graphic)$('#lgfx').value=l.graphic;
+  ltRecent();ltMark(false);
 }
 async function loadGraphics(){
-  const list=await api('graphics'), sel=$('#lgfx'), cur=S?S.lt.graphic:sel.value;
-  sel.innerHTML='<option value="">(built-in text strap)</option>'+list.map(g=>`<option value="${esc(g)}">${esc(g)}</option>`).join('');
-  sel.value=cur;
+  const list=await api('graphics'), sel=$('#lgfx'), cur=sel.value||(S?S.lt.graphic:'');
+  ltImgs=list;
+  sel.innerHTML=list.length?list.map(g=>`<option value="${esc(g)}">${esc(g)}</option>`).join(''):'<option value="">(no pictures yet - upload one)</option>';
+  if(list.includes(cur))sel.value=cur;
+  ltPreview();
 }
+async function ltApply(){
+  const b=ltBody();
+  if(ltForm.kind==='png'&&!b.graphic){$('#lstat').textContent='Upload or choose a picture first';return false;}
+  const st=await api('lt',b);
+  if(ltForm.kind==='text'&&b.line1.trim())ltRemember(b.line1,b.line2);
+  ltMark(false);ltKey='';render(st);return true;
+}
+// Recently used names, kept in this browser
+const ltRec=()=>{try{return JSON.parse(localStorage.ltRecent||'[]');}catch(e){return [];}};
+function ltRemember(a,b){const r=ltRec().filter(x=>!(x[0]===a&&x[1]===b));r.unshift([a,b]);localStorage.ltRecent=JSON.stringify(r.slice(0,10));ltRecent();}
+function ltRecent(){
+  const r=ltRec(),box=$('#lrecent');
+  box.innerHTML=r.length?r.map((x,k)=>`<span class="chip"><button data-k="${k}" title="${esc(x[1])}">${esc(x[0])}</button><button data-x="${k}" title="Remove">×</button></span>`).join(''):'<span class="ltstat">Names you apply appear here, ready to use again.</span>';
+  box.querySelectorAll('button[data-k]').forEach(b=>b.onclick=()=>{const x=r[+b.dataset.k];$('#l1').value=x[0];$('#l2').value=x[1];ltMark(true);});
+  box.querySelectorAll('button[data-x]').forEach(b=>b.onclick=()=>{r.splice(+b.dataset.x,1);localStorage.ltRecent=JSON.stringify(r);ltRecent();});
+}
+// Preview: the built-in strap drawn with the same sizes as the switcher (1920-wide units), or the PNG, or the input
+function ltPreview(){
+  const pv=$('#lpv');if(!ltForm)return;
+  const b=ltBody(),u=n=>`calc(${n}*100cqw/1920)`,side=b.position==='right'?'right':'left';
+  const at=`${side}:${u(b.marginX)};bottom:${u(b.marginBottom)}`;
+  if(ltForm.kind==='text'){
+    const a=Math.round(b.bgAlpha*255).toString(16).padStart(2,'0');
+    pv.innerHTML=`<div class="ps" style="${at};color:${b.text}"><i style="background:${b.accent}"></i><div style="background:${b.bg}${a}"><b>${esc(b.line1)}</b>${b.line2?`<span>${esc(b.line2)}</span>`:''}</div></div>`;
+  }else if(ltForm.kind==='png'){
+    if(!b.graphic){pv.innerHTML='<div class="pmsg">No picture chosen</div>';return;}
+    const full=b.mode==='fullscreen';
+    pv.innerHTML=`<img class="${full?'full':''}" alt="">`;
+    const img=pv.querySelector('img');
+    img.onload=()=>{if(!full)img.style.cssText=`${at};width:${u(img.naturalWidth)}`;};
+    img.onerror=()=>{pv.innerHTML='<div class="pmsg">Could not load this picture</div>';};
+    img.src='/api/graphic?name='+encodeURIComponent(b.graphic);
+  }else{
+    pv.innerHTML=`<img class="full" alt="" src="/api/thumb/in/${b.input}?t=${Date.now()}"><div class="pmsg" style="align-items:flex-end">Input ${b.input} over the whole frame</div>`;
+  }
+}
+$('#graphics').addEventListener('input',e=>{if(e.target.closest('.panel')&&e.target.type!=='file')ltMark(true);});
+$('#graphics').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT')ltApply();});
+for(const id of ['lkind','lmode','lpos'])$('#'+id).onclick=e=>{const b=e.target.closest('button');if(!b)return;
+  segSet(id,b.dataset.k);if(id==='lkind')ltForm.kind=b.dataset.k;ltMark(true);};
+$('#lgfx').onchange=$('#lsrc').onchange=()=>ltMark(true);
+$('#lcolreset').onclick=()=>{$('#lacc').value=LT_DEF.accent;$('#lbg').value=LT_DEF.bg;$('#ltx').value=LT_DEF.text;$('#lal').value=LT_DEF.bgAlpha;ltMark(true);};
+$('#lapply').onclick=ltApply;
+$('#lundo').onclick=()=>fillLt();
 $('#lup').onchange=async e=>{
   const f=e.target.files[0]; if(!f)return;
-  await fetch('/api/graphic?name='+encodeURIComponent(f.name),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f});
-  e.target.value=''; await loadGraphics(); $('#lgfx').value=f.name;
+  const r=await fetch('/api/graphic?name='+encodeURIComponent(f.name),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f});
+  e.target.value='';
+  if(!r.ok){$('#lstat').textContent='Upload failed: use a .png file named with letters, numbers, spaces, - or _';return;}
+  await loadGraphics();$('#lgfx').value=f.name;ltMark(true);
 };
-$('#lapply').onclick=()=>api('lt',{line1:$('#l1').value,line2:$('#l2').value,accent:$('#lacc').value,bg:$('#lbg').value,
-  text:$('#ltx').value,bgAlpha:+$('#lal').value,position:$('#lpos').value,marginX:+$('#lmx').value,marginBottom:+$('#lmb').value,
-  graphic:$('#lgfx').value,mode:$('#lmode').value,input:+$('#lsrc').value}).then(render);
+async function ltToggle(m){if(ltDirty&&!(await ltApply()))return;render(await api(`mix/${m}/lt`,{}));}
 
 // ---- audio console
 const EXTS=4;  // external (sound card) audio inputs
@@ -877,8 +1010,8 @@ async function boot(){
   while(!s){try{s=await api('state');}catch(e){offline();await new Promise(r=>setTimeout(r,1500));}}
   NI=s.inputs.length;NM=s.mixes.length;
   buildMixes();buildInputs();buildConsole();buildOutput();buildStream();buildLayout(s);
-  for(const m of range(NM)){const b=document.createElement('button');b.className='btn';b.id='lt'+m;b.textContent='Show on Mix '+m;
-    b.onclick=()=>api(`mix/${m}/lt`,{}).then(render);$('#ltbtns').appendChild(b);}
+  for(const m of range(NM)){const b=document.createElement('button');b.className='btn';b.id='lt'+m;b.innerHTML=`Mix ${m}<small>Hidden</small>`;
+    b.onclick=()=>ltToggle(m);$('#ltbtns').appendChild(b);}
   render(s);loadGraphics();
   setInterval(tick,300);
   setInterval(thumbs,300);
