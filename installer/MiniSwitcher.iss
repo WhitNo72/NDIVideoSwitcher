@@ -28,6 +28,8 @@ PrivilegesRequired=admin
 UninstallDisplayIcon={app}\switcher.exe
 LicenseFile={#AppDir}\THIRD-PARTY.txt
 DisableProgramGroupPage=yes
+; Mini Switcher holds this mutex while it runs, so Setup can ask for it to be closed before updating it.
+AppMutex=MiniSwitcherRunning
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
@@ -38,10 +40,15 @@ Source: "{#AppDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs 
 
 [Icons]
 Name: "{group}\Mini Switcher"; Filename: "{app}\switcher.exe"; WorkingDir: "{app}"
-Name: "{group}\Mini Switcher controls (web)"; Filename: "{cmd}"; Parameters: "/c start """" http://localhost:8080"; IconFilename: "{app}\switcher.exe"; Flags: runminimized
+; Opens the control page on whatever port is set, starting Mini Switcher first if it is not running.
+Name: "{group}\Mini Switcher controls (web)"; Filename: "{app}\switcher.exe"; Parameters: "--open"; WorkingDir: "{app}"
 Name: "{group}\Multiview"; Filename: "{app}\launch-multiview.bat"; WorkingDir: "{app}"; IconFilename: "{app}\switcher.exe"; Flags: runminimized
 Name: "{group}\Uninstall Mini Switcher"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Mini Switcher"; Filename: "{app}\switcher.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+
+[Registry]
+; "Start Mini Switcher when I sign in" is set from the program's window; take it away on uninstall.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Mini Switcher"; Flags: uninsdeletevalue dontcreatekey
 
 [Run]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Mini Switcher"""; Flags: runhidden; Tasks: firewall

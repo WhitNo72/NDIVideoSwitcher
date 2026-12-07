@@ -1,0 +1,2 @@
+// The program's icon, as shown in Explorer, the Start menu and shortcuts. Made by res\make-icon.ps1.
+1 ICON "../res/app.ico"

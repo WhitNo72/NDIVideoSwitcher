@@ -38,12 +38,35 @@ A small NDI video switcher for Windows 11, in the spirit of the Vizrt Mini S, co
 ## Getting started
 
 1. Run the installer, or unzip the portable package and run `switcher.exe`. Leave the installer's **Allow Mini Switcher through Windows Firewall** box ticked. Without it, NDI and the web page do not work from other PCs. With the portable package, allow `switcher.exe` on private networks when Windows asks.
-2. Start **Mini Switcher**. A console window shows what it is doing; closing it stops the switcher.
-3. Open **Mini Switcher controls (web)** from the Start menu, or go to `http://localhost:8080`. From another device, use `http://<this-pc>:8080`.
+2. Start **Mini Switcher**. Its window shows whether it is running and the address of the control page (see [The Mini Switcher window](#the-mini-switcher-window)).
+3. Press **Open control page**, or open **Mini Switcher controls (web)** from the Start menu. From another device, use the address the window shows, such as `http://192.168.1.20:8080`.
 
 The installer also adds a **Multiview** shortcut (see [Multiview](#multiview)). `ffmpeg.exe`, used for streaming, recording and stream inputs, is included.
 
 Settings and uploaded graphics are saved in `switcher.json` and a `graphics` folder. They go next to `switcher.exe` if that folder can be written to, otherwise to `%APPDATA%\MiniSwitcher` (as with the installer, which installs to Program Files). Settings are saved as you change them.
+
+### The Mini Switcher window
+
+Mini Switcher runs in a small window of its own, with an icon in the notification area (by the clock). There is no console window.
+
+- **At the top**: whether the switcher is running, the control page's address for other devices, and buttons to **Open control page**, **Open multiview** and **Copy address**.
+- **Closing the window** (✕) does not stop the switcher: it keeps running in the notification area. Click the icon to bring the window back, or right-click it to open the control page, restart or quit.
+- **Quit** stops the switcher, with every output, stream and recording. **Restart switcher** stops it and starts it again.
+- **Log** shows what the switcher is doing. It is also written to `switcher.log` in the settings folder (the previous run's is kept as `switcher.old.log`). **Open log file** opens it.
+- Starting Mini Switcher again while it is running brings its window forward instead of starting a second copy.
+
+**Settings** in the window are for things the switcher needs before it starts. Press **Save**; the switcher offers to restart when a change needs it.
+
+| Setting | Default | What it does |
+|---|---|---|
+| Web page port | 8080 | the port of the control page, the API and Companion. If another program already uses it, the window says so and the outputs keep running: choose another port and restart. Update Companion's connection and any bookmarks to the new port. |
+| Allow control from other devices on the network | on | off: the control page works only on this PC (`http://localhost:<port>`), and Companion must run on this PC too |
+| Open the control page when Mini Switcher starts | off | opens the control page in the default browser |
+| Start Mini Switcher when I sign in to Windows | off | starts it with only the notification-area icon showing when you sign in to Windows. Takes effect at once. |
+| DeckLink pre-roll | 3 frames | frames queued on each DeckLink card, 2 to 6. Fewer means less delay; more is safer on a busy PC. |
+| ffmpeg.exe | empty | a different ffmpeg for streaming, recording and stream inputs. Leave it empty to use the one that comes with Mini Switcher. |
+
+These settings are saved in `app.json` in the settings folder. **Open folder** opens it. A [command-line option](#command-line-options) for the same thing overrides the setting for that run, and the window shows it greyed out.
 
 The web page has one tab per job:
 
@@ -323,21 +346,23 @@ If the module does not appear, open the Companion log with debug on. The usual c
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--port N` | 8080 | web page and API port |
+| `--port N` | saved, else 8080 | web page and API port |
+| `--tray` | | start with only the notification-area icon, no window |
+| `--open` | | open the control page once started; if Mini Switcher is already running, open it there |
 | `--inputs N`, `--mixes N` | saved, else 8 and 2 | number of inputs (1-32) and mixes (1-8) for this run |
 | `--width N`, `--height N` | 1920 × 1080 | output size of every mix |
 | `--fps F` | 29.97 | frame rate of every mix: 23.976, 24, 25, 29.97, 30, 50, 59.94, 60 |
 | `--name PREFIX` | MINIS | NDI output name: `MINIS MIX 1`, `MINIS MIX 2`, ... |
 | `--decklink A,B,...` | 0,1 | DeckLink card for mix 1, 2, ...; `-1` = none (mixes 3 and up have none by default) |
-| `--decklink-preroll N` | 3 | frames queued on the card, 2-6 (lower = less delay) |
-| `--ffmpeg PATH` | next to the program, else the PATH | ffmpeg for streaming, recording and stream inputs |
+| `--decklink-preroll N` | saved, else 3 | frames queued on the card, 2-6 (lower = less delay) |
+| `--ffmpeg PATH` | saved, else next to the program, else the PATH | ffmpeg for streaming, recording and stream inputs |
 | `--font FILE`, `--font-bold FILE` | Segoe UI | lower-third fonts |
 | `--data DIR` | next to the program if writable, else `%APPDATA%\MiniSwitcher` | folder for `switcher.json` and graphics |
 | `--config FILE` | switcher.json | settings file, in the data folder |
 | `--graphics DIR` | graphics | folder for PNG lower-third graphics |
 | `--web DIR` | web, next to the program | folder with the web page |
 
-Options that set formats (`--width`, `--height`, `--fps`, `--name`, `--decklink`) override the saved settings for that run.
+Options that set formats (`--width`, `--height`, `--fps`, `--name`, `--decklink`) override the saved settings for that run. So do `--port`, `--decklink-preroll` and `--ffmpeg`, which are otherwise set in [the Mini Switcher window](#the-mini-switcher-window). `--data` also sets which copy is which: one copy runs per settings folder, so two copies with different `--data` folders (and ports) can run side by side.
 
 ## REST API
 
@@ -390,6 +415,8 @@ cmake --build build --config Release
 - `DECKLINK_SDK_DIR`: the SDK folder that contains `DeckLinkAPI.idl`. Leave it out to build without DeckLink output.
 - `SPOUT_SDK_DIR`: the Spout2 source folder; defaults to `./Spout2-master` when it exists. Without it, Spout inputs are not available.
 - `ffmpeg.exe` in the project folder is copied next to the program.
+- The program's icon is `res\app.ico`, drawn by `res\make-icon.ps1`. The window draws the same picture in code (`makeIcon` in `src\host_ui.cpp`).
+- `switcher.exe` is a windowed program, so nothing is printed to the terminal it is started from: the output is in the window's log and in `switcher.log`.
 
 The build puts the NDI runtime and the `web` folder next to `build\Release\switcher.exe`. Run it with, for example:
 

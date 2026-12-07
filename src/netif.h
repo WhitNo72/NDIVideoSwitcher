@@ -9,6 +9,7 @@ struct NetAdapter {
   std::string description;  // driver description, e.g. "Intel(R) Ethernet Connection"
   std::vector<std::string> ips;  // IPv4 addresses
   bool up = false;
+  bool gateway = false;  // has a default gateway: the adapter to the real network, not a virtual one
 };
 
 // Adapters with IPv4, loopback excluded. Cached for 2 s.

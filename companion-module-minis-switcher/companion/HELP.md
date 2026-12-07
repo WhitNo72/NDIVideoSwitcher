@@ -5,7 +5,7 @@ Controls the Mini Switcher NDI video switcher (the `switcher.exe` program) over 
 ## Configuration
 
 - **Switcher IP / host name**: the PC running `switcher.exe` (use `127.0.0.1` if Companion runs on the same PC).
-- **Port**: the web port of the switcher, `8080` by default (`--port`).
+- **Port**: the web port of the switcher, `8080` by default. It is shown, and can be changed, in the Mini Switcher window on the switcher PC.
 - **Poll interval**: how often the module reads the switcher state, in milliseconds.
 
 The module offers as many mixes and inputs as the switcher has (2 and 8 unless it has been set up with more, up to 8 and 32), and adjusts its actions, feedbacks and presets by itself when that changes. The connection turns green when the switcher answers. Allow `switcher.exe` through Windows Firewall if Companion runs on another machine.

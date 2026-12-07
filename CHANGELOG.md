@@ -2,6 +2,25 @@
 
 All notable changes to Mini Switcher are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [semantic versioning](https://semver.org/).
 
+## [3.3.0] - 2026-12-07
+
+### Added
+
+- **Mini Switcher window** in place of the console window, with an icon in the notification area. It shows whether the switcher is running and the control page's address, with **Open control page**, **Open multiview** and **Copy address**, and the log (also written to `switcher.log`, the previous run's kept as `switcher.old.log`). Closing the window keeps the switcher running in the notification area; **Quit** and **Restart switcher** are in the window and the icon's menu.
+- **Settings** in the window, saved in `app.json`: web page port, control from other devices on/off (off = this PC only), open the control page at start, start when signing in to Windows, DeckLink pre-roll and ffmpeg.exe. The window offers to restart when a change needs it. Command-line options still override them.
+- `--tray` (start with only the notification-area icon) and `--open` (open the control page, also in a copy already running).
+
+### Changed
+
+- One copy runs per settings folder: starting Mini Switcher again brings the running copy's window forward.
+- A port already used by another program is now reported in the window, and the outputs keep running. Before, the switcher could share the port with the other program without saying so.
+- The control page's address shown for other devices prefers the adapter with a default gateway, rather than a virtual or unconnected one.
+- The Start menu's **Mini Switcher controls (web)** follows the port set in the window and starts Mini Switcher if needed. Setup asks for Mini Switcher to be closed before updating it, and uninstalling removes the sign-in entry.
+
+### Other
+
+- Companion module version set to 3.3.0. The module itself is unchanged.
+
 ## [3.2.0] - 2026-12-07
 
 ### Added

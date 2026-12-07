@@ -33,7 +33,8 @@ static std::vector<NetAdapter> enumerate() {
   ULONG r = ERROR_BUFFER_OVERFLOW;
   for (int tries = 0; tries < 3 && r == ERROR_BUFFER_OVERFLOW; tries++) {
     buf.resize(len);
-    r = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
+    r = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER |
+                                 GAA_FLAG_INCLUDE_GATEWAYS,
                              nullptr, (IP_ADAPTER_ADDRESSES*)buf.data(), &len);
   }
   if (r != NO_ERROR) return out;
@@ -44,6 +45,7 @@ static std::vector<NetAdapter> enumerate() {
     n.name = narrow(a->FriendlyName);
     n.description = narrow(a->Description);
     n.up = a->OperStatus == IfOperStatusUp;
+    n.gateway = a->FirstGatewayAddress != nullptr;
     for (auto* u = a->FirstUnicastAddress; u; u = u->Next) {
       if (u->Address.lpSockaddr->sa_family != AF_INET) continue;
       char ip[INET_ADDRSTRLEN] = {};

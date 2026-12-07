@@ -1,6 +1,7 @@
 #include <httplib.h>
 
 #include <windows.h>
+#include <shellapi.h>
 #include <timeapi.h>
 
 #include <atomic>
@@ -9,12 +10,14 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <thread>
 
 #include "aes67.h"
+#include "host_ui.h"
 #include "mixer.h"
 #include "netif.h"
 #include "winperf.h"
@@ -22,8 +25,18 @@
 using json = nlohmann::json;
 namespace fs = std::filesystem;
 
-static httplib::Server* g_server = nullptr;
-static std::atomic<bool> g_restart{false};  // set by POST /api/restart: start a fresh copy once this one has shut down
+static std::atomic<httplib::Server*> g_server{nullptr};
+static std::atomic<bool> g_restart{false};  // start a fresh copy once this one has shut down
+static std::atomic<bool> g_stopRequested{false};
+static HANDLE g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+
+// Stops the switcher: from the window, POST /api/restart, Ctrl+C or Windows signing out.
+static void requestStop(bool restart) {
+  if (restart) g_restart = true;
+  g_stopRequested = true;
+  SetEvent(g_stopEvent);
+  if (httplib::Server* s = g_server.load()) s->stop();
+}
 
 // The number of inputs and mixes in the saved settings, if any: {"layout":{"inputs":16,"mixes":4}}.
 static void savedLayout(const std::string& configPath, int& inputs, int& mixes) {
@@ -46,45 +59,82 @@ static void savedAdapter(const std::string& configPath, std::string& id, std::st
   name = j["network"].value("adapterName", std::string());
 }
 
+// Quotes one argument the way CommandLineToArgvW reads it back.
+static std::wstring quoteArg(const std::wstring& a) {
+  if (!a.empty() && a.find_first_of(L" \t\"") == std::wstring::npos) return a;
+  std::wstring r = L"\"";
+  size_t slashes = 0;
+  for (wchar_t c : a) {
+    if (c == L'\\') { slashes++; continue; }
+    r.append(c == L'"' ? slashes * 2 + 1 : slashes, L'\\');
+    slashes = 0;
+    r += c;
+  }
+  r.append(slashes * 2, L'\\');
+  return r + L"\"";
+}
+
+static std::wstring exePath() {
+  wchar_t buf[2048];
+  const DWORD n = GetModuleFileNameW(nullptr, buf, (DWORD)(sizeof(buf) / sizeof(buf[0])));
+  return n > 0 && n < 2048 ? std::wstring(buf, n) : std::wstring();
+}
+
+// This program's command line, without --tray and --open, plus --tray if `tray`.
+static std::wstring commandLine(bool tray) {
+  std::wstring cmd = quoteArg(exePath());
+  int n = 0;
+  if (LPWSTR* a = CommandLineToArgvW(GetCommandLineW(), &n)) {
+    for (int i = 1; i < n; i++)
+      if (wcscmp(a[i], L"--tray") != 0 && wcscmp(a[i], L"--open") != 0) cmd += L" " + quoteArg(a[i]);
+    LocalFree(a);
+  }
+  if (tray) cmd += L" --tray";
+  return cmd;
+}
+
 // Starts this program again with the same command line, from the folder it was first started in.
-static void relaunch(const fs::path& startDir) {
-  wchar_t exe[MAX_PATH];
-  GetModuleFileNameW(nullptr, exe, MAX_PATH);
-  std::wstring cmd = GetCommandLineW();  // CreateProcess may write to it
+static void relaunch(const fs::path& startDir, bool tray) {
+  const std::wstring exe = exePath();
+  std::wstring cmd = commandLine(tray);  // CreateProcess may write to it
   STARTUPINFOW si{};
   si.cb = sizeof si;
   PROCESS_INFORMATION pi{};
-  if (CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, startDir.c_str(), &si, &pi)) {
+  if (CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, startDir.c_str(), &si, &pi)) {
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
   } else {
-    std::fprintf(stderr, "restart failed (error %lu): start the program again by hand\n", GetLastError());
+    MessageBoxW(nullptr, L"Mini Switcher could not start again. Start it from the Start menu.", L"Mini Switcher",
+                MB_OK | MB_ICONERROR);
   }
 }
-static void onSignal(int) {
-  if (g_server) g_server->stop();
-}
 
-static void usage() {
-  std::puts(
-      "switcher.exe [options]\n"
-      "  --port N          web/API port (default 8080)\n"
-      "  --inputs N        number of inputs, 1..32 (default: the saved setting, else 8)\n"
-      "  --mixes N         number of mixes, 1..8 (default: the saved setting, else 2)\n"
-      "  --web DIR         web UI folder (default: the web folder next to switcher.exe)\n"
-      "  --width N --height N   output size of EVERY mix (default 1920x1080; set each mix separately in the web UI)\n"
-      "  --fps F           25, 29.97, 30, 50, 59.94, 60 (default 29.97)\n"
-      "  --name PREFIX     NDI output prefix (default MINIS) -> 'MINIS MIX 1', 'MINIS MIX 2'\n"
-      "  --decklink A,B,.. DeckLink device index for mix 1,2,...; -1 = off (default 0,1, the others off)\n"
-      "  --ffmpeg PATH     ffmpeg.exe for RTMP/SRT in and out (default: next to the program, else the PATH)\n"
-      "  --decklink-preroll N  frames queued on the card, 2..6 (default 3; lower = less delay)\n"
-      "  --font FILE       lower-third font (default C:/Windows/Fonts/segoeui.ttf)\n"
-      "  --font-bold FILE  lower-third bold font (default C:/Windows/Fonts/segoeuib.ttf)\n"
-      "  --graphics DIR    PNG lower-third graphics folder (default graphics)\n"
-      "  --config FILE     settings file (default switcher.json, in the data folder)\n"
-      "  --data DIR        folder for switcher.json and graphics (default: next to the exe if that is writable,\n"
-      "                    otherwise %APPDATA%\\MiniSwitcher)");
-}
+static void onSignal(int) { requestStop(false); }
+
+static const char* kUsage =
+    "switcher.exe [options]\n"
+    "  --port N          web/API port (default: the saved setting, else 8080)\n"
+    "  --tray            start with only the icon in the notification area, no window\n"
+    "  --open            open the control page once started (or in the copy already running)\n"
+    "  --inputs N        number of inputs, 1..32 (default: the saved setting, else 8)\n"
+    "  --mixes N         number of mixes, 1..8 (default: the saved setting, else 2)\n"
+    "  --web DIR         web UI folder (default: the web folder next to switcher.exe)\n"
+    "  --width N --height N   output size of EVERY mix (default 1920x1080; set each mix separately in the web UI)\n"
+    "  --fps F           25, 29.97, 30, 50, 59.94, 60 (default 29.97)\n"
+    "  --name PREFIX     NDI output prefix (default MINIS) -> 'MINIS MIX 1', 'MINIS MIX 2'\n"
+    "  --decklink A,B,.. DeckLink device index for mix 1,2,...; -1 = off (default 0,1, the others off)\n"
+    "  --ffmpeg PATH     ffmpeg.exe for RTMP/SRT in and out (default: the saved setting, else next to the\n"
+    "                    program, else the PATH)\n"
+    "  --decklink-preroll N  frames queued on the card, 2..6 (default: the saved setting, else 3)\n"
+    "  --font FILE       lower-third font (default C:/Windows/Fonts/segoeui.ttf)\n"
+    "  --font-bold FILE  lower-third bold font (default C:/Windows/Fonts/segoeuib.ttf)\n"
+    "  --graphics DIR    PNG lower-third graphics folder (default graphics)\n"
+    "  --config FILE     settings file (default switcher.json, in the data folder)\n"
+    "  --data DIR        folder for switcher.json, app.json and graphics (default: next to the exe if that is\n"
+    "                    writable, otherwise %APPDATA%\\MiniSwitcher)\n"
+    "\n"
+    "The port, network access, pre-roll and ffmpeg are normally set in the program's window (saved in app.json).\n"
+    "These options override them for one run.";
 
 static void setFps(Format& f, double v) {
   if (std::fabs(v - 29.97) < 0.01) { f.fpsN = 30000; f.fpsD = 1001; }
@@ -96,9 +146,8 @@ static void setFps(Format& f, double v) {
 
 // Folder that switcher.exe is in.
 static fs::path exeDir() {
-  wchar_t buf[2048];
-  const DWORD n = GetModuleFileNameW(nullptr, buf, (DWORD)(sizeof(buf) / sizeof(buf[0])));
-  return n > 0 && n < 2048 ? fs::path(buf).parent_path() : fs::current_path();
+  const std::wstring e = exePath();
+  return e.empty() ? fs::current_path() : fs::path(e).parent_path();
 }
 
 static bool folderWritable(const fs::path& dir) {
@@ -121,96 +170,37 @@ static fs::path dataDir(const fs::path& exe) {
   return roaming ? fs::path(roaming) / "MiniSwitcher" : exe;
 }
 
-int main(int argc, char** argv) {
-  SwitcherConfig cfg;
-  for (auto& f : cfg.fmt) setFps(f, 29.97);
-  const fs::path startDir = fs::current_path();
-  int port = 8080;
-  std::string web;  // empty: the "web" folder next to switcher.exe
-  std::string dataOverride;
-  bool cfgSet = false, gfxSet = false;  // paths given on the command line are relative to where it was started
-  int cliInputs = 0, cliMixes = 0;      // 0 = not given
-  for (int i = 1; i < argc; i++) {
-    std::string a = argv[i];
-    auto val = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
-    if (a == "--port") port = std::atoi(val().c_str());
-    else if (a == "--inputs") cliInputs = std::atoi(val().c_str());
-    else if (a == "--mixes") cliMixes = std::atoi(val().c_str());
-    else if (a == "--web") web = val();
-    else if (a == "--data") dataOverride = val();
-    else if (a == "--width") { const int v = std::atoi(val().c_str()); for (auto& f : cfg.fmt) f.w = v; cfg.fmtFromCli = true; }
-    else if (a == "--height") { const int v = std::atoi(val().c_str()); for (auto& f : cfg.fmt) f.h = v; cfg.fmtFromCli = true; }
-    else if (a == "--fps") { const double v = std::atof(val().c_str()); for (auto& f : cfg.fmt) setFps(f, v); cfg.fmtFromCli = true; }
-    else if (a == "--name") { cfg.ndiPrefix = val(); cfg.ndiFromCli = true; }
-    else if (a == "--font") cfg.fontPath = val();
-    else if (a == "--font-bold") cfg.fontBoldPath = val();
-    else if (a == "--graphics") { cfg.graphicsDir = val(); gfxSet = true; }
-    else if (a == "--config") { cfg.configPath = val(); cfgSet = true; }
-    else if (a == "--ffmpeg") cfg.ffmpegPath = val();
-    else if (a == "--decklink-preroll") cfg.cardPreroll = std::atoi(val().c_str());
-    else if (a == "--decklink") {
-      cfg.cardFromCli = true;
-      std::stringstream ss(val());
-      std::string t;
-      int k = 0;
-      while (std::getline(ss, t, ',') && k < kMaxMixes) cfg.decklink[k++] = std::atoi(t.c_str());
-    } else { usage(); return a == "--help" ? 0 : 1; }
-  }
+// A name for this data folder, the same each time: one copy of the program runs per data folder.
+static std::wstring dataKey(const fs::path& data) {
+  std::wstring p = data.lexically_normal().wstring();
+  while (!p.empty() && (p.back() == L'\\' || p.back() == L'/')) p.pop_back();
+  for (auto& c : p) c = (wchar_t)std::towlower(c);
+  wchar_t hex[20];
+  swprintf_s(hex, L"%016llx", (unsigned long long)std::hash<std::wstring>{}(p));
+  return hex;
+}
 
-  // Where things live. The web UI is read from next to the exe; settings and uploaded graphics go to a writable
-  // folder (next to the exe for a portable copy, %APPDATA%\MiniSwitcher for an installed one), so the program
-  // works the same however it is started. Paths given on the command line are resolved against the folder it
-  // was started from, before we move into the data folder.
-  {
-    const fs::path exe = exeDir();
-    if (web.empty()) web = fs::exists(exe / "web") ? (exe / "web").string() : "web";
-    web = fs::absolute(web).string();
-    if (cfgSet) cfg.configPath = fs::absolute(cfg.configPath).string();
-    if (gfxSet) cfg.graphicsDir = fs::absolute(cfg.graphicsDir).string();
-    cfg.fontPath = fs::absolute(cfg.fontPath).string();
-    cfg.fontBoldPath = fs::absolute(cfg.fontBoldPath).string();
-    const fs::path data = fs::absolute(dataOverride.empty() ? dataDir(exe) : fs::path(dataOverride));
-    std::error_code ec;
-    fs::create_directories(data, ec);
-    SetCurrentDirectoryW(data.c_str());  // switcher.json and graphics\ now resolve here
-    std::printf("Web UI: %s\nSettings and graphics: %s\n", web.c_str(), data.string().c_str());
-    if (!fs::exists(fs::path(web) / "index.html"))
-      std::fprintf(stderr, "Warning: %s has no index.html, so the web UI will not load (see --web).\n", web.c_str());
-  }
-
-  // How many inputs and mixes: the saved setting, unless the command line says otherwise. Fixed from here on.
-  {
-    int in = kDefaultSlots, mx = kDefaultMixes;
-    savedLayout(cfg.configPath, in, mx);
-    cfg.layoutInputs = std::clamp(in, 1, kMaxSlots);
-    cfg.layoutMixes = std::clamp(mx, 1, kMaxMixes);
-    cfg.layoutFromCli = cliInputs > 0 || cliMixes > 0;
-    nSlots = std::clamp(cliInputs > 0 ? cliInputs : in, 1, kMaxSlots);
-    nMixes = std::clamp(cliMixes > 0 ? cliMixes : mx, 1, kMaxMixes);
-    std::printf("Inputs: %d, mixes: %d\n", nSlots, nMixes);
-  }
-
-  // The network adapter for NDI has to be set before NDI starts, through its settings file.
-  {
-    std::string id, name;
-    savedAdapter(cfg.configPath, id, name);
-    if (!id.empty() || !name.empty()) {
-      const std::string ip = adapterIp(id, name);
-      std::string err;
-      if (ip.empty()) {
-        cfg.netError = "The network adapter \"" + name + "\" was not found or is not connected, so NDI is using every adapter.";
-      } else if (!pointNdiAt(ip, (fs::current_path() / "ndi").u8string(), err)) {
-        cfg.netError = "NDI could not be limited to " + name + ": " + err + ".";
-      } else {
-        cfg.netIp = ip;
-        std::printf("Network adapter: %s (%s)\n", name.c_str(), ip.c_str());
+// The address other devices use for the control page: the chosen network adapter's, else that of a connected
+// adapter, preferring one with a default gateway (the real network rather than a virtual one), and an automatic
+// 169.254 address only if there is nothing else.
+static std::string lanUrl(const SwitcherConfig& cfg, int port) {
+  std::string ip = cfg.netIp;
+  int best = 0;
+  if (ip.empty())
+    for (const auto& a : netAdapters()) {
+      if (!a.up) continue;
+      for (const auto& x : a.ips) {
+        const int score = x.rfind("169.254.", 0) == 0 ? 1 : a.gateway ? 3 : 2;
+        if (score > best) { best = score; ip = x; }
       }
-      if (!cfg.netError.empty()) std::fprintf(stderr, "%s\n", cfg.netError.c_str());
     }
-  }
+  return "http://" + (ip.empty() ? std::string("localhost") : ip) + ":" + std::to_string(port);
+}
 
+// Runs the switcher and its web server until it is asked to stop. Returns the exit code.
+static int runSwitcher(SwitcherConfig& cfg, const AppSettings& app, int port, bool openPage, const std::string& web) {
   if (!NDIlib_initialize()) {
-    std::fprintf(stderr, "NDI could not be initialised (unsupported CPU or missing runtime)\n");
+    hostui::fatal("NDI could not be started (unsupported processor, or the NDI runtime is missing).");
     return 1;
   }
   timeBeginPeriod(1);  // 1 ms timer resolution so the software frame timer is accurate
@@ -221,7 +211,7 @@ int main(int argc, char** argv) {
     cfg.webPort = port;
     Switcher sw(cfg);
     if (!sw.gpuOk()) {
-      std::fprintf(stderr, "Direct3D 11 compositor failed to start; see messages above\n");
+      hostui::fatal("The Direct3D 11 compositor failed to start. The log has the details.");
       rc = 1;
     } else {
       sw.start();
@@ -232,6 +222,9 @@ int main(int argc, char** argv) {
       std::signal(SIGINT, onSignal);
       std::signal(SIGTERM, onSignal);
 
+      // httplib sets SO_REUSEADDR, which on Windows lets two programs listen on the same port (and the second one
+      // quietly takes the requests). Keep Windows' default instead, so a port in use is reported.
+      svr.set_socket_options([](socket_t) {});
       svr.set_payload_max_length(32 * 1024 * 1024);
       svr.set_default_headers({{"Access-Control-Allow-Origin", "*"}});
       svr.set_exception_handler([](const httplib::Request&, httplib::Response& res, std::exception_ptr) {
@@ -429,23 +422,198 @@ int main(int argc, char** argv) {
       // POST /api/restart: closes everything and starts the program again (to apply a network adapter change)
       svr.Post("/api/restart", [&](const httplib::Request&, httplib::Response& res) {
         res.set_content("{\"restarting\":true}", "application/json");
-        g_restart = true;
-        std::thread([&svr] {
+        std::thread([] {
           std::this_thread::sleep_for(std::chrono::milliseconds(300));  // let the reply go out first
-          svr.stop();
+          requestStop(true);
         }).detach();
       });
 
       svr.set_mount_point("/", web);
-      std::printf("Mini switcher running: http://localhost:%d  (NDI: %s MIX 1 / MIX 2)\n", port,
-                  cfg.ndiPrefix.c_str());
-      if (!svr.listen("0.0.0.0", port)) std::fprintf(stderr, "could not listen on port %d\n", port);
+
+      // Listen on every network adapter, or only on this PC when control from other devices is turned off.
+      const std::string host = app.remote ? "0.0.0.0" : "127.0.0.1";
+      const std::string summary = std::to_string(nSlots) + " inputs, " + std::to_string(nMixes) +
+                                  " mixes. NDI outputs: " + cfg.ndiPrefix + " MIX 1" +
+                                  (nMixes > 1 ? " to MIX " + std::to_string(nMixes) : std::string()) + ".";
+      if (g_stopRequested) {
+      } else if (!svr.bind_to_port(host, port)) {
+        std::fprintf(stderr, "could not listen on port %d\n", port);
+        hostui::setStatus(hostui::Status::Problem, "The control page could not start",
+                          "Port " + std::to_string(port) + " is in use by another program. The outputs are running. "
+                          "Choose another port below, press Save, then restart the switcher.");
+        WaitForSingleObject(g_stopEvent, INFINITE);
+      } else if (!g_stopRequested) {
+        const std::string url = app.remote ? lanUrl(cfg, port) : "http://localhost:" + std::to_string(port);
+        hostui::setAddress(url);
+        hostui::setStatus(hostui::Status::Running, "Running",
+                          "Control page: " + url + (app.remote ? "" : "  (this PC only)") + "\n" + summary);
+        std::printf("Mini switcher running: http://localhost:%d  (%s)\n", port, url.c_str());
+        if (openPage) hostui::openControlPage();
+        svr.listen_after_bind();
+      }
       g_server = nullptr;
+      hostui::setStatus(hostui::Status::Stopping, g_restart ? "Restarting…" : "Stopping…",
+                        "Closing the outputs, streams and recordings.");
     }
   }  // Switcher stops its threads here, before NDI is torn down
 
   timeEndPeriod(1);
   NDIlib_destroy();
-  if (g_restart) relaunch(startDir);
+  return rc;
+}
+
+int main(int argc, char** argv) {
+  hostui::captureOutput();  // no console: everything printed goes to the window's log and switcher.log
+
+  SwitcherConfig cfg;
+  for (auto& f : cfg.fmt) setFps(f, 29.97);
+  const fs::path startDir = fs::current_path();
+  int cliPort = 0;  // 0 = not given
+  bool tray = false, openPage = false;
+  std::string web;  // empty: the "web" folder next to switcher.exe
+  std::string dataOverride;
+  bool cfgSet = false, gfxSet = false;  // paths given on the command line are relative to where it was started
+  bool prerollSet = false, ffmpegSet = false;
+  int cliInputs = 0, cliMixes = 0;      // 0 = not given
+  for (int i = 1; i < argc; i++) {
+    std::string a = argv[i];
+    auto val = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
+    if (a == "--port") cliPort = std::clamp(std::atoi(val().c_str()), 0, 65535);
+    else if (a == "--tray") tray = true;
+    else if (a == "--open") openPage = true;
+    else if (a == "--inputs") cliInputs = std::atoi(val().c_str());
+    else if (a == "--mixes") cliMixes = std::atoi(val().c_str());
+    else if (a == "--web") web = val();
+    else if (a == "--data") dataOverride = val();
+    else if (a == "--width") { const int v = std::atoi(val().c_str()); for (auto& f : cfg.fmt) f.w = v; cfg.fmtFromCli = true; }
+    else if (a == "--height") { const int v = std::atoi(val().c_str()); for (auto& f : cfg.fmt) f.h = v; cfg.fmtFromCli = true; }
+    else if (a == "--fps") { const double v = std::atof(val().c_str()); for (auto& f : cfg.fmt) setFps(f, v); cfg.fmtFromCli = true; }
+    else if (a == "--name") { cfg.ndiPrefix = val(); cfg.ndiFromCli = true; }
+    else if (a == "--font") cfg.fontPath = val();
+    else if (a == "--font-bold") cfg.fontBoldPath = val();
+    else if (a == "--graphics") { cfg.graphicsDir = val(); gfxSet = true; }
+    else if (a == "--config") { cfg.configPath = val(); cfgSet = true; }
+    else if (a == "--ffmpeg") { cfg.ffmpegPath = val(); ffmpegSet = true; }
+    else if (a == "--decklink-preroll") { cfg.cardPreroll = std::clamp(std::atoi(val().c_str()), 2, 6); prerollSet = true; }
+    else if (a == "--decklink") {
+      cfg.cardFromCli = true;
+      std::stringstream ss(val());
+      std::string t;
+      int k = 0;
+      while (std::getline(ss, t, ',') && k < kMaxMixes) cfg.decklink[k++] = std::atoi(t.c_str());
+    } else {
+      const bool help = a == "--help" || a == "-h" || a == "/?";
+      const std::string text = (help ? std::string() : "Unknown option: " + a + "\n\n") + kUsage;
+      std::wstring w(text.begin(), text.end());
+      MessageBoxW(nullptr, w.c_str(), L"Mini Switcher", MB_OK | (help ? MB_ICONINFORMATION : MB_ICONERROR));
+      return help ? 0 : 1;
+    }
+  }
+
+  // Where things live. The web UI is read from next to the exe; settings and uploaded graphics go to a writable
+  // folder (next to the exe for a portable copy, %APPDATA%\MiniSwitcher for an installed one), so the program
+  // works the same however it is started. Paths given on the command line are resolved against the folder it
+  // was started from, before we move into the data folder.
+  fs::path data;
+  {
+    const fs::path exe = exeDir();
+    if (web.empty()) web = fs::exists(exe / "web") ? (exe / "web").string() : "web";
+    web = fs::absolute(web).string();
+    if (cfgSet) cfg.configPath = fs::absolute(cfg.configPath).string();
+    if (gfxSet) cfg.graphicsDir = fs::absolute(cfg.graphicsDir).string();
+    if (ffmpegSet && !cfg.ffmpegPath.empty()) cfg.ffmpegPath = fs::absolute(cfg.ffmpegPath).string();
+    cfg.fontPath = fs::absolute(cfg.fontPath).string();
+    cfg.fontBoldPath = fs::absolute(cfg.fontBoldPath).string();
+    data = fs::absolute(dataOverride.empty() ? dataDir(exe) : fs::path(dataOverride));
+    std::error_code ec;
+    fs::create_directories(data, ec);
+    SetCurrentDirectoryW(data.c_str());  // switcher.json and graphics\ now resolve here
+  }
+
+  // One copy per data folder. Starting it again shows the copy that is already running.
+  const std::wstring key = dataKey(data);
+  const std::wstring windowClass = L"MiniSwitcherHost." + key;
+  HANDLE instance = CreateMutexW(nullptr, TRUE, (L"Local\\MiniSwitcher." + key).c_str());
+  if (instance && GetLastError() == ERROR_ALREADY_EXISTS) {
+    if (!hostui::signalRunningCopy(windowClass, openPage))
+      MessageBoxW(nullptr, L"Mini Switcher is already running, or still closing. Try again in a moment.",
+                  L"Mini Switcher", MB_OK | MB_ICONINFORMATION);
+    CloseHandle(instance);
+    return 0;
+  }
+  HANDLE running = CreateMutexW(nullptr, FALSE, L"MiniSwitcherRunning");  // lets the installer see that it runs
+
+  hostui::setLogFile(data / "switcher.log");
+
+  // The program's own settings (app.json); command-line options win for this run.
+  const fs::path appFile = data / "app.json";
+  const AppSettings saved = AppSettings::load(appFile);
+  AppSettings app = saved;
+  if (cliPort > 0) app.port = cliPort;
+  if (prerollSet) app.preroll = cfg.cardPreroll;
+  else cfg.cardPreroll = app.preroll;
+  if (ffmpegSet) app.ffmpeg = cfg.ffmpegPath;
+  else cfg.ffmpegPath = app.ffmpeg;
+
+  {
+    hostui::Info ui;
+    ui.windowClass = windowClass;
+    ui.dataDir = data;
+    ui.appFile = appFile;
+    ui.saved = saved;
+    ui.running = app;
+    ui.portFromCli = cliPort > 0;
+    ui.prerollFromCli = prerollSet;
+    ui.ffmpegFromCli = ffmpegSet;
+    ui.autostartCommand = quoteArg(exePath()) + (dataOverride.empty() ? L"" : L" --data " + quoteArg(data.wstring())) +
+                          L" --tray";
+    ui.startHidden = tray;
+    ui.requestStop = requestStop;
+    hostui::start(std::move(ui));
+  }
+
+  std::printf("Web UI: %s\nSettings and graphics: %s\n", web.c_str(), data.string().c_str());
+  if (!fs::exists(fs::path(web) / "index.html"))
+    std::fprintf(stderr, "Warning: %s has no index.html, so the web UI will not load (see --web).\n", web.c_str());
+
+  // How many inputs and mixes: the saved setting, unless the command line says otherwise. Fixed from here on.
+  {
+    int in = kDefaultSlots, mx = kDefaultMixes;
+    savedLayout(cfg.configPath, in, mx);
+    cfg.layoutInputs = std::clamp(in, 1, kMaxSlots);
+    cfg.layoutMixes = std::clamp(mx, 1, kMaxMixes);
+    cfg.layoutFromCli = cliInputs > 0 || cliMixes > 0;
+    nSlots = std::clamp(cliInputs > 0 ? cliInputs : in, 1, kMaxSlots);
+    nMixes = std::clamp(cliMixes > 0 ? cliMixes : mx, 1, kMaxMixes);
+    std::printf("Inputs: %d, mixes: %d\n", nSlots, nMixes);
+  }
+
+  // The network adapter for NDI has to be set before NDI starts, through its settings file.
+  {
+    std::string id, name;
+    savedAdapter(cfg.configPath, id, name);
+    if (!id.empty() || !name.empty()) {
+      const std::string ip = adapterIp(id, name);
+      std::string err;
+      if (ip.empty()) {
+        cfg.netError = "The network adapter \"" + name + "\" was not found or is not connected, so NDI is using every adapter.";
+      } else if (!pointNdiAt(ip, (fs::current_path() / "ndi").u8string(), err)) {
+        cfg.netError = "NDI could not be limited to " + name + ": " + err + ".";
+      } else {
+        cfg.netIp = ip;
+        std::printf("Network adapter: %s (%s)\n", name.c_str(), ip.c_str());
+      }
+      if (!cfg.netError.empty()) std::fprintf(stderr, "%s\n", cfg.netError.c_str());
+    }
+  }
+
+  const int rc = runSwitcher(cfg, app, app.port, openPage || app.openBrowser, web);
+  std::printf(g_restart ? "Restarting\n" : "Stopped\n");
+
+  const bool hidden = !hostui::windowVisible();
+  hostui::shutdown();
+  if (running) CloseHandle(running);
+  CloseHandle(instance);  // before the new copy starts, or it would think this one is still running
+  if (g_restart) relaunch(startDir, hidden);
   return rc;
 }

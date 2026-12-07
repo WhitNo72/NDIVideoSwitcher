@@ -5,7 +5,8 @@ rem MV_X / MV_Y = top-left corner of the monitor you want it on, in Windows' vir
 rem   Main monitor ................... 0 / 0
 rem   Monitor to the RIGHT of a 1920-wide main monitor ..... 1920 / 0
 rem   Monitor to the LEFT of the main monitor .............. -1920 / 0
-rem MV_URL = address of the switcher. Use its IP address if the switcher runs on another PC.
+rem MV_URL = address of the switcher. Use its IP address if the switcher runs on another PC, and the port shown
+rem   in the Mini Switcher window if it is not 8080.
 rem Add ?quality=low (slow PC) or ?quality=high, and ?meters=0 to hide the meters.
 rem Close the multiview with Alt+F4.
 rem On the switcher PC itself it is easier to use the web page: Outputs > Screens on this PC > Multiview.
