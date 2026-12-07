@@ -217,3 +217,78 @@ class AudioFifo {
   std::mutex m_;
   std::deque<float> q_;
 };
+
+// A copy of a mix's sound for a sound device that runs on its own clock, such as a screen's HDMI sound. The mix
+// writes and the device reads. The reader plays very slightly faster or slower (at most 0.5 %, which cannot be heard)
+// to keep about `targetMs` queued, so the two clocks never drift apart.
+class AudioTap {
+ public:
+  explicit AudioTap(int targetMs = 40) : target_(kAudioRate * targetMs / 1000) {}
+
+  void push(const float* l, const float* r, int n) {
+    std::lock_guard<std::mutex> g(m_);
+    for (int i = 0; i < n; i++) {
+      q_.push_back(l[i]);
+      q_.push_back(r[i]);
+    }
+    while (q_.size() > (size_t)kAudioRate) {  // more than half a second: nobody is reading, drop the oldest
+      q_.pop_front();
+      q_.pop_front();
+    }
+  }
+
+  // n stereo frames, interleaved, at kAudioRate.
+  void read(float* out, int n) {
+    std::lock_guard<std::mutex> g(m_);
+    size_t fill = q_.size() / 2;
+    if (!primed_) {  // after a start or running dry: wait until the target amount is queued
+      if (fill < (size_t)target_) {
+        std::fill(out, out + 2 * n, 0.f);
+        return;
+      }
+      primed_ = true;
+      pos_ = 0;
+      avg_ = (double)fill;
+    }
+    if (fill > (size_t)target_ * 3) {  // far too much queued (the device started late): skip to the target
+      q_.erase(q_.begin(), q_.begin() + (fill - target_) * 2);
+      fill = target_;
+      pos_ = 0;
+      avg_ = (double)fill;
+    }
+    // Steer on the level averaged over about a second: the mix delivers a video frame's worth of sound at a time,
+    // so the momentary level jumps up and down, and following that would make the pitch wobble.
+    avg_ += ((double)fill - avg_) * 0.01;
+    const double err = (avg_ - target_) / target_;
+    const double ratio = 1.0 + std::clamp(err * 0.02, -0.005, 0.005);
+    for (int k = 0; k < n; k++) {
+      const size_t i = (size_t)pos_;
+      if (i + 1 >= q_.size() / 2) {  // ran dry: silence until it fills up again
+        std::fill(out + 2 * k, out + 2 * n, 0.f);
+        primed_ = false;
+        break;
+      }
+      const float t = (float)(pos_ - (double)i);
+      out[2 * k] = q_[2 * i] + (q_[2 * i + 2] - q_[2 * i]) * t;
+      out[2 * k + 1] = q_[2 * i + 1] + (q_[2 * i + 3] - q_[2 * i + 1]) * t;
+      pos_ += ratio;
+    }
+    const size_t used = std::min((size_t)pos_, q_.size() / 2);
+    q_.erase(q_.begin(), q_.begin() + used * 2);
+    pos_ = primed_ ? pos_ - (double)used : 0;
+  }
+
+ private:
+  std::mutex m_;
+  std::deque<float> q_;
+  int target_;
+  bool primed_ = false;
+  double pos_ = 0;
+  double avg_ = 0;
+
+ public:
+  size_t queued() {  // stereo frames waiting (for tests)
+    std::lock_guard<std::mutex> g(m_);
+    return q_.size() / 2;
+  }
+};

@@ -8,6 +8,7 @@ rem   Monitor to the LEFT of the main monitor .............. -1920 / 0
 rem MV_URL = address of the switcher. Use its IP address if the switcher runs on another PC.
 rem Add ?quality=low (slow PC) or ?quality=high, and ?meters=0 to hide the meters.
 rem Close the multiview with Alt+F4.
+rem On the switcher PC itself it is easier to use the web page: Outputs > Screens on this PC > Multiview.
 setlocal
 set MV_X=1920
 set MV_Y=0

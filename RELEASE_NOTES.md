@@ -1,39 +1,34 @@
-# Mini Switcher 3.1.0
+# Mini Switcher 3.2.0
 
-This update makes the **Lower third** tab much easier to use, especially for a volunteer during a service. Nothing else about how the switcher works has changed, and all your settings carry over.
+This update lets the switcher PC drive screens directly. Any TV, monitor or projector plugged into the PC's graphics card can show a mix, with its sound, or the multiview. You no longer need a DeckLink card or a second computer for a confidence monitor or a foyer TV. All your settings carry over.
 
 ## What's new
 
-### A simpler Lower third tab
-The tab now walks you through three steps, and only shows the settings you need:
+### Show a mix on any screen plugged into the PC
+Plug a screen into the PC's HDMI or DisplayPort (set Windows to **Extend** the desktop with Win+P). Then go to **Outputs → Screens on this PC**. Every connected screen is listed with its number, name and resolution. For each one choose:
 
-1. **What to show**: pick **Name and title**, **Picture (PNG)** or **Video input**.
-2. **The content**:
-   - For a name, type the name and title.
-   - For a picture, choose it or press **Upload PNG…**.
-   - For a video input, choose the input.
-3. **Position**: bottom left or bottom right, and how far from the edges.
+- **Mix 1**, **Mix 2**, …: the mix full screen, with no window frame or mouse pointer.
+- **Multiview**: the multiview full screen.
+- **Nothing**.
 
-The colours are tucked away under **Colours**. **Default colours** puts them back if they get changed by mistake.
+Not sure which screen is which? Press **Identify screens** and each screen shows its number for a few seconds.
 
-### See it before it goes on air
-A **preview** on the right shows the lower third at its real size and position, even before you apply the changes. It is a guide only, not the live picture.
+### Sound on the screen too
+A screen showing a mix can also play the mix's sound, for example through a foyer TV's own speakers. Choose it under **Sound**, below the screen. The screen's own HDMI sound is normally picked for you the first time. The sound follows the mix's fader and mute, stays in time with the switcher, and comes back by itself if the TV is switched off and on.
 
-### Clear "on air" buttons
-Each mix has its own **On air** button, which turns amber while the lower third is showing.
-- If you have edited the lower third and forgotten to apply it, pressing the button applies your changes first, so the right name goes on air.
-- The LT buttons on the Switcher tab and in Companion work as before.
+### The multiview in one click
+To put the multiview on a screen of the switcher PC, choose **Multiview** for that screen. There's no batch file to edit any more. It opens straight away and again every time the switcher starts, and it closes when you choose something else.
 
-### No more guessing whether changes are saved
-After you edit something, the tab says **Changes not applied yet** until you press **Apply changes** (or Enter). **Undo changes** brings back what is on air now.
-
-### Recent names
-Every name you apply is remembered under **Recent**. Click it to put it back, ready for next week's speaker. Click × to remove a name. The list is kept in that browser, so each operator's computer has its own.
+### It remembers
+Your choices are saved for each screen. They come back when the switcher starts, and when a screen is unplugged and plugged back in.
 
 ## Good to know
 
-- **Upgrading:** install over the top. Your lower third, graphics and other settings carry over.
-- **Upgrading from 2.0.x?** Also read the [3.0.1 notes](https://git.whitlabs.org/whitno72/VideoSwitcher/src/tag/V3.0.1/RELEASE_NOTES.md): they cover Dante / AES67 audio, more inputs and mixes, and ffmpeg included in the download.
-- **Companion:** the module has not changed, so there is no need to reinstall it. Its version number is now 3.1.0 to match. The README now explains how to build the module package yourself.
+- **Closing an output on the screen itself:** click it and press **Alt+F4**. That screen is then set to Nothing.
+- **The main screen** (the one with the taskbar) can be used too. The page asks first, because the output covers the whole desktop.
+- **Smooth motion:** pictures move most smoothly when the screen's refresh rate suits the mix's frame rate, for example a 29.97 fps mix on a 59.94 Hz screen. The panel shows a tip when they don't match.
+- **The multiview needs Microsoft Edge or Google Chrome** on the switcher PC. Edge comes with Windows.
+- **Screens stay awake:** the PC won't turn off the screens or go to sleep while they're showing something.
+- **Upgrading:** install over the top. All your settings carry over. There is no need to update the Companion module.
 
-The full list of changes is in the [changelog](https://git.whitlabs.org/whitno72/VideoSwitcher/src/tag/V3.1.0/CHANGELOG.md).
+The full list of changes is in the [changelog](https://git.whitlabs.org/whitno72/VideoSwitcher/src/tag/V3.2.0/CHANGELOG.md).

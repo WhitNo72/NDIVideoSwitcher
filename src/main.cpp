@@ -218,6 +218,7 @@ int main(int argc, char** argv) {
 
   int rc = 0;
   {
+    cfg.webPort = port;
     Switcher sw(cfg);
     if (!sw.gpuOk()) {
       std::fprintf(stderr, "Direct3D 11 compositor failed to start; see messages above\n");
@@ -360,6 +361,20 @@ int main(int argc, char** argv) {
       // mute: true|false|"toggle", delayMs, route:{"1":"afv|on|off"}, follow: 0..8}. The device list is in /api/state.
       svr.Post(R"(/api/ext/(\d+))", [&](const httplib::Request& req, httplib::Response& res) {
         reply(res, sw.setExtAudio(std::stoi(req.matches[1]), body(req)));
+      });
+
+      // Screens of this PC: POST /api/display {"id","show":""|"multiview"|"mix:N"}; POST /api/display/identify
+      svr.Post("/api/display/identify", [&](const httplib::Request&, httplib::Response& res) {
+        sw.identifyDisplays();
+        reply(res, true);
+      });
+      svr.Post("/api/display", [&](const httplib::Request& req, httplib::Response& res) {
+        std::string err;
+        const bool ok = sw.setDisplay(body(req), err);
+        json s = sw.state();
+        if (!err.empty()) s["error"] = err;
+        res.status = ok ? 200 : 400;
+        res.set_content(s.dump(), "application/json");
       });
 
       // PNG lower-third graphics: GET list, POST raw PNG bytes to /api/graphic?name=file.png, GET the same URL to read one

@@ -7,6 +7,7 @@
 #include <audioclient.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <mmreg.h>
+#include <ksmedia.h>
 
 #include <algorithm>
 #include <chrono>
@@ -101,20 +102,15 @@ std::string hrText(HRESULT hr) {
 }  // namespace
 
 // ------------------------------------------------------------------ device list
-std::vector<AudioDeviceInfo> audioCaptureDevices() {
-  static std::mutex m;
-  static std::vector<AudioDeviceInfo> cache;
-  static Clock::time_point at;
-  std::lock_guard<std::mutex> l(m);
-  if (at.time_since_epoch().count() != 0 && Clock::now() - at < std::chrono::seconds(2)) return cache;
-  at = Clock::now();
+// Active endpoints of one direction (eCapture or eRender), sorted by name.
+static std::vector<AudioDeviceInfo> listEndpoints(EDataFlow flow) {
   ComScope com;
   std::vector<AudioDeviceInfo> out;
   IMMDeviceEnumerator* en = nullptr;
   IMMDeviceCollection* col = nullptr;
   if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
                                  (void**)&en)) &&
-      SUCCEEDED(en->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &col))) {
+      SUCCEEDED(en->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &col))) {
     UINT n = 0;
     col->GetCount(&n);
     for (UINT i = 0; i < n && i < 128; i++) {
@@ -149,10 +145,165 @@ std::vector<AudioDeviceInfo> audioCaptureDevices() {
   rel(col);
   rel(en);
   std::sort(out.begin(), out.end(), [](const AudioDeviceInfo& a, const AudioDeviceInfo& b) { return a.name < b.name; });
+  return out;
+}
+
+std::vector<AudioDeviceInfo> audioCaptureDevices() {
+  static std::mutex m;
+  static std::vector<AudioDeviceInfo> cache;
+  static Clock::time_point at;
+  std::lock_guard<std::mutex> l(m);
+  if (at.time_since_epoch().count() != 0 && Clock::now() - at < std::chrono::seconds(2)) return cache;
+  at = Clock::now();
+  std::vector<AudioDeviceInfo> out = listEndpoints(eCapture);
   for (const auto& s : aes67Streams())  // network streams after the sound devices
     out.push_back({s.id, s.name, s.channels, s.rate});
   cache = std::move(out);
   return cache;
+}
+
+std::vector<AudioDeviceInfo> audioRenderDevices() {
+  static std::mutex m;
+  static std::vector<AudioDeviceInfo> cache;
+  static Clock::time_point at;
+  std::lock_guard<std::mutex> l(m);
+  if (at.time_since_epoch().count() != 0 && Clock::now() - at < std::chrono::seconds(2)) return cache;
+  at = Clock::now();
+  cache = listEndpoints(eRender);
+  return cache;
+}
+
+// ------------------------------------------------------------------ playback
+struct AudioRender::Impl {
+  std::string id, name;
+  std::shared_ptr<AudioTap> tap;
+  std::atomic<bool> stop{false};
+  std::thread t;
+  std::mutex m;
+  StreamStatus st;
+  void set(const char* s, const std::string& e = "") {
+    std::lock_guard<std::mutex> l(m);
+    st.state = s;
+    st.error = e;
+  }
+  void loop();
+};
+
+AudioRender::AudioRender(const std::string& id, const std::string& name, std::shared_ptr<AudioTap> tap)
+    : p_(new Impl) {
+  p_->id = id;
+  p_->name = name;
+  p_->tap = std::move(tap);
+  p_->set("waiting");
+  p_->t = std::thread([this] { p_->loop(); });
+}
+
+AudioRender::~AudioRender() {
+  p_->stop = true;
+  if (p_->t.joinable()) p_->t.join();
+}
+
+StreamStatus AudioRender::status() {
+  std::lock_guard<std::mutex> l(p_->m);
+  return p_->st;
+}
+
+void AudioRender::Impl::loop() {
+  winperf::RtScope rt("Pro Audio");
+  ComScope com;
+  IMMDeviceEnumerator* en = nullptr;
+  if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+                              (void**)&en))) {
+    set("error", "Windows audio is not available.");
+    return;
+  }
+  HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  auto pause = [&](int ms) {
+    for (int i = 0; i < ms / 50 && !stop; i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  };
+  auto getDevice = [&](const std::string& s, IMMDevice** dev) {
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+    std::wstring w((size_t)std::max(n, 1), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), n);
+    DWORD state = 0;
+    if (SUCCEEDED(en->GetDevice(w.c_str(), dev)) && (FAILED((*dev)->GetState(&state)) || state != DEVICE_STATE_ACTIVE))
+      rel(*dev);
+  };
+  // What we hand Windows: 48 kHz stereo float. AUTOCONVERTPCM lets the audio engine convert it to the device's format.
+  WAVEFORMATEXTENSIBLE fmt{};
+  fmt.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+  fmt.Format.nChannels = 2;
+  fmt.Format.nSamplesPerSec = kAudioRate;
+  fmt.Format.wBitsPerSample = 32;
+  fmt.Format.nBlockAlign = 8;
+  fmt.Format.nAvgBytesPerSec = kAudioRate * 8;
+  fmt.Format.cbSize = 22;
+  fmt.Samples.wValidBitsPerSample = 32;
+  fmt.dwChannelMask = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
+  fmt.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
+
+  while (!stop) {
+    IMMDevice* dev = nullptr;
+    if (!id.empty()) getDevice(id, &dev);
+    if (!dev && !name.empty())
+      for (const auto& d : audioRenderDevices())
+        if (d.name == name) {
+          getDevice(d.id, &dev);
+          break;
+        }
+    if (!dev) {
+      set("waiting", "The sound device is not connected. A screen's sound appears when the screen is on.");
+      pause(1000);
+      continue;
+    }
+    IAudioClient* ac = nullptr;
+    IAudioRenderClient* rc = nullptr;
+    UINT32 size = 0;
+    HRESULT hr = dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&ac);
+    if (SUCCEEDED(hr))
+      hr = ac->Initialize(AUDCLNT_SHAREMODE_SHARED,
+                          AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
+                              AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                          200000 /* 20 ms */, 0, &fmt.Format, nullptr);
+    if (SUCCEEDED(hr)) hr = ac->SetEventHandle(ev);
+    if (SUCCEEDED(hr)) hr = ac->GetBufferSize(&size);
+    if (SUCCEEDED(hr)) hr = ac->GetService(__uuidof(IAudioRenderClient), (void**)&rc);
+    if (SUCCEEDED(hr)) {  // start from a buffer of silence
+      BYTE* data = nullptr;
+      if (SUCCEEDED(rc->GetBuffer(size, &data))) rc->ReleaseBuffer(size, AUDCLNT_BUFFERFLAGS_SILENT);
+      hr = ac->Start();
+    }
+    if (FAILED(hr)) {
+      set("waiting", hrText(hr));
+      rel(rc);
+      rel(ac);
+      rel(dev);
+      pause(1000);
+      continue;
+    }
+    set("live");
+    while (!stop) {
+      WaitForSingleObject(ev, 200);
+      UINT32 pad = 0;
+      if (FAILED(hr = ac->GetCurrentPadding(&pad))) break;
+      const UINT32 avail = size - pad;
+      if (avail == 0) continue;
+      BYTE* data = nullptr;
+      if (FAILED(hr = rc->GetBuffer(avail, &data))) break;
+      tap->read(reinterpret_cast<float*>(data), (int)avail);
+      rc->ReleaseBuffer(avail, 0);
+    }
+    ac->Stop();
+    rel(rc);
+    rel(ac);
+    rel(dev);
+    if (!stop) {  // AUDCLNT_E_DEVICE_INVALIDATED (screen switched off) and the like: open it again
+      set("waiting", "The sound device stopped (" + hrText(hr) + ") Reconnecting.");
+      pause(500);
+    }
+  }
+  CloseHandle(ev);
+  rel(en);
 }
 
 // ------------------------------------------------------------------ capture

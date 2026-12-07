@@ -10,12 +10,13 @@ A small NDI video switcher for Windows 11, in the spirit of the Vizrt Mini S, co
   - program and preview, CUT, AUTO (dissolve or wipe) and fade to black;
   - its own resolution, frame rate and **Blackmagic DeckLink** card (with embedded audio);
   - an **NDI output** (`MINIS MIX 1`, `MINIS MIX 2`, ...);
-  - optional **streaming** (YouTube, Facebook, any RTMP / SRT server) and **recording** to a file.
+  - optional **streaming** (YouTube, Facebook, any RTMP / SRT server) and **recording** to a file;
+  - optionally shown full screen, with its sound, on a **screen plugged into the PC's graphics card** (HDMI, DisplayPort).
 - **Lower third**: a name-and-title strap, your own PNG graphics, or any video input. Each mix shows or hides it on its own.
 - **Downstream key** on each mix, from any input that carries alpha.
 - **Audio mixer** with a strip for every input, audio-follow-video, lip-sync delay and a limiter on every mix.
 - **4 external audio inputs** from any Windows sound device (Dante Virtual Soundcard, a desk's USB audio, an interface) or straight from an **AES67** network stream, such as a Dante desk with AES67 turned on.
-- **Multiview** page for a monitor or TV.
+- **Multiview** for a monitor or TV, started on any screen of the PC with one choice in the web page.
 - **Bitfocus Companion module** with actions, feedbacks, variables and presets.
 
 ## Contents
@@ -145,6 +146,31 @@ Each mix can be streamed to YouTube, Facebook, Twitch or any RTMP / SRT server, 
 
 The stream is exactly the picture and sound of the mix. The stream key is stored in the settings on this PC and never shown again. Changing a mix's resolution restarts its stream. A stream does not start by itself when the program starts.
 
+### Screens on this PC
+
+Any screen plugged into the switcher PC's graphics card (HDMI, DisplayPort, DVI, or a laptop's own screen) can show a mix or the multiview, for example a confidence monitor for the preacher, a TV in the foyer, or a projector. No DeckLink card is needed. Make sure Windows uses the screen as an **extended** display (Win+P, **Extend**), not a duplicate.
+
+The **Screens on this PC** panel on the **Outputs** tab lists every connected screen with its number, name, resolution and refresh rate. Choose what each one shows:
+
+- **Mix 1**, **Mix 2**, ...: the mix full screen, drawn by the graphics card at the screen's own refresh rate, with black bars if the shapes differ. There is no window frame or mouse pointer, and it does not take the keyboard away from other programs.
+- **Multiview**: the [multiview](#multiview) full screen in Edge or Chrome. It closes when you choose something else and when the switcher closes.
+- **Nothing**.
+
+**Identify screens** shows each screen's number on it for a few seconds.
+
+- Choices are saved. They come back when the program starts, and when an unplugged screen is plugged in again. An unplugged screen stays in the list until you set it to Nothing.
+- To close an output on the screen itself, click it and press **Alt+F4**. The screen is then set to Nothing.
+- The **main screen** (with the taskbar) can be used too, but its output covers the whole desktop, so the panel asks first.
+- Motion is smoothest when the screen's refresh rate is a multiple of the mix's frame rate: 29.97 or 59.94 fps on a 59.94 Hz screen, 25 or 50 fps on a 50 Hz screen. The panel gives a tip when they do not match.
+
+**Sound on the screen:** a screen showing a mix can also play the mix's sound. Under the screen, **Sound** lists the PC's playback devices: a TV or monitor on HDMI or DisplayPort has its own, named after it (for example *LG TV (NVIDIA High Definition Audio)*). The first time you put a mix on a screen, its own sound device is chosen for you if Windows named it after the screen; otherwise choose it, or another device such as a USB speaker. **No sound** turns it off.
+
+- The sound follows the mix's fader, mute, delay and fade to black, like the mix's other outputs.
+- The screen's sound runs on its own clock. The switcher keeps it in step by playing imperceptibly faster or slower (at most 0.5 %), so it never drifts or clicks. It is about 40 ms behind the switcher's other outputs.
+- If the screen is switched off or unplugged, the sound waits and starts again when the screen is back.
+- The sound choice is remembered with the screen, also while the screen is set to Nothing.
+- The screens stay awake (no screen saver or sleep) while they show something.
+
 ### Recording
 
 Each mix can be recorded to a file from the **Recording** panel on the **Outputs** tab, or with the **REC** button on each mix on the Switcher tab (it turns red and shows the running time). The recording is exactly what the mix sends out, at its own resolution and frame rate. A mix can record and stream at the same time.
@@ -248,12 +274,9 @@ On a PC with more than one network connection, for example a production network 
 
 With 2 mixes and up to 8 inputs it uses the usual layout; other numbers get a grid that fits everything, with programs and previews on top.
 
-Open `http://localhost:8080/multiview.html` on that screen and press **F** (or double-click) for full screen. The mouse pointer hides after two seconds.
+**On a screen of the switcher PC:** on the **Outputs** tab, under [Screens on this PC](#screens-on-this-pc), set the screen to **Multiview**. It opens full screen straight away, and again every time the switcher starts.
 
-To start it on a chosen monitor automatically, use the **Multiview** shortcut, or run `launch-multiview.bat`. It opens Edge or Chrome in kiosk mode; Alt+F4 closes it.
-
-1. Make sure Windows uses the screen as an extended display (Win+P, **Extend**).
-2. Edit `MV_X` in the batch file to the left edge of that monitor on the Windows desktop: for example `1920` for a monitor to the right of a 1920-wide main screen, or `0` for the main screen.
+**On another PC or device:** open `http://<switcher-pc>:8080/multiview.html` and press **F** (or double-click) for full screen. The mouse pointer hides after two seconds. `launch-multiview.bat` opens it full screen in Edge or Chrome: set `MV_URL` to the switcher's address and `MV_X` to the left edge of the monitor to use (for example `1920` for a monitor to the right of a 1920-wide main screen).
 
 Add `?quality=low|normal|high` to the address (default `normal`; `low` for a slow PC, `high` for a sharper picture) and `?meters=0` to hide the meters. The multiview works from any PC on the network (use the switcher's address instead of `localhost`). Extra screens cost the switcher very little.
 
@@ -346,6 +369,8 @@ All POST bodies are JSON, and every call returns the full state. Mixes are numbe
 | `POST /api/output` | `{"ndiPrefix":"MINIS","mixes":[{"width":1920,"height":1080,"fps":29.97,"decklink":0,"ndi":true}, ...]}`. Any subset; a `null` entry leaves that mix alone; flat `width` / `height` / `fps` apply to every mix. Only changed mixes restart; 400 with `outputError` in the state if one fails |
 | `POST /api/network` | `{"adapter":"<id>"\|"","restrict":true\|false,"aes67Adapter":"<id>"\|""}`, ids from `state.network.adapters`, `""` = every adapter. The NDI adapter applies at the next start (`state.network.restartNeeded`); the others at once. `state.network.aes67Ip` is `"-"` when the chosen AES67 adapter is not connected |
 | `POST /api/layout` | `{"inputs":1..32,"mixes":1..8}`, used from the next start. `state.layout` has the numbers in use, the saved ones and `restartNeeded` |
+| `POST /api/display` | `{"id":"<id from state.displays.screens>","show":""\|"multiview"\|"mix:1".."mix:8","sound":"<id from state.displays.soundDevices>"\|""}`: what a screen of this PC shows, and where a mix's sound plays (leave `sound` out to keep it). Each screen in the state has `number`, `name`, `width`, `height`, `hz`, `primary`, `connected`, `show`, `status`, `sound`, `soundStatus` and `suggestedSound` |
+| `POST /api/display/identify` | shows each screen's number on it for a few seconds |
 | `POST /api/restart` | restarts the program with the same command line (the outputs come back after a few seconds) |
 | `GET /api/thumb/{pgm\|pvw\|in}/{n}?w=320&q=60` | JPEG preview, 16:9; `w` 64-1280, `q` 20-95 |
 
@@ -375,7 +400,7 @@ build\Release\switcher.exe --port 8080 --fps 29.97 --decklink 0,1
 ### Making a release package
 
 ```
-powershell.exe -ExecutionPolicy Bypass -File "./package.ps1" -Version 3.1.0
+powershell.exe -ExecutionPolicy Bypass -File "./package.ps1" -Version 3.2.0
 ```
 
 This builds the program and makes the installer and the portable package. They always include the Spout input (from `./Spout2-master`) and `ffmpeg.exe` (from `./ffmpeg.exe`), so streaming, recording and Spout work with nothing else to install. Use `-Spout` and `-Ffmpeg` to take them from somewhere else.

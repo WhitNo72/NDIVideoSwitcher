@@ -2,6 +2,27 @@
 
 All notable changes to Mini Switcher are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [semantic versioning](https://semver.org/).
 
+## [3.2.0] - 2026-12-07
+
+### Added
+
+- **Screens on this PC** (Outputs tab): any screen plugged into the PC's graphics card (HDMI, DisplayPort, DVI, or a laptop's own screen) can show a mix or the multiview.
+  - **Mix N**: the mix full screen, drawn by the graphics card at the screen's own refresh rate, letterboxed if the shapes differ. No window frame or mouse pointer, and it does not take the keyboard focus.
+  - **Multiview**: the multiview full screen in Edge or Chrome, opened and closed by the switcher. The browser closes with the switcher, even if the switcher is ended abruptly.
+  - Choices are saved per screen (by the monitor's device path), come back at the next start, and come back when an unplugged screen is plugged in again.
+  - **Identify screens** shows each screen's number on it. Closing an output on the screen (Alt+F4) sets that screen to nothing. The main screen asks for confirmation. A tip appears when the screen's refresh rate does not suit the mix's frame rate.
+  - Screens are kept awake while they show something.
+  - **Sound on the screen**: a screen showing a mix can play the mix's sound on its own HDMI / DisplayPort sound, or on any other playback device. The screen's own sound is chosen automatically when Windows names it after the screen. Small clock differences are absorbed by playing up to 0.5 % faster or slower, so the sound never drifts or clicks. It reconnects when the screen comes back.
+  - API: `POST /api/display` (`show`, `sound`), `POST /api/display/identify`; `displays` in `GET /api/state`.
+
+### Changed
+
+- The multiview no longer needs `launch-multiview.bat` on the switcher PC: choose **Multiview** for a screen instead. The batch file is still there for other PCs.
+
+### Other
+
+- Companion module version set to 3.2.0. The module itself is unchanged.
+
 ## [3.1.0] - 2026-12-07
 
 ### Changed

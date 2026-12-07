@@ -21,6 +21,22 @@ struct AudioDeviceInfo {
 
 // Active recording devices (cached for two seconds).
 std::vector<AudioDeviceInfo> audioCaptureDevices();
+// Active playback devices, such as speakers and the HDMI / DisplayPort sound of screens (cached for two seconds).
+std::vector<AudioDeviceInfo> audioRenderDevices();
+
+// Plays an AudioTap (stereo, 48 kHz) on a Windows playback device, in shared mode: Windows converts the rate and
+// channel count to the device's. Opens the device in the background, finds it by id and then by name, and reopens
+// it if it goes away (a screen switched off or unplugged).
+class AudioRender {
+ public:
+  AudioRender(const std::string& id, const std::string& name, std::shared_ptr<AudioTap> tap);
+  ~AudioRender();
+  StreamStatus status();  // state: waiting | live | error
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> p_;
+};
 
 class AudioCapture {
  public:

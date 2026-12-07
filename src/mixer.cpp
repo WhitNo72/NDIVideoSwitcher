@@ -147,7 +147,10 @@ Switcher::Switcher(const SwitcherConfig& cfg)
   gpuOk_ = gpu_->ok();
 }
 
-Switcher::~Switcher() { stopPipeline(); }
+Switcher::~Switcher() {
+  displays_.reset();  // the screen outputs read the mixes, so they stop first
+  stopPipeline();
+}
 
 void Switcher::stopMix(int m) {
   Mix& mx = mixes_[m];
@@ -302,6 +305,33 @@ void Switcher::start() {
     std::lock_guard<std::mutex> l(extMu_);
     for (auto& x : ext_) openExt(x);
   }
+  // Mixes and the multiview on the screens of this PC
+  displays_ = std::make_unique<DisplayManager>(
+      [this](int m0) { return mixOutput(m0); }, [this](int m0) { return mixAudioTap(m0); },
+      "http://127.0.0.1:" + std::to_string(cfg_.webPort) + "/multiview.html",
+      (fs::current_path() / "multiview-browser").string(), displaysSaved_, [this] { save(); });
+}
+
+bool Switcher::setDisplay(const json& j, std::string& err) {
+  if (!displays_) {
+    err = "not running";
+    return false;
+  }
+  if (!j.is_object() || !j.contains("id") || !j["id"].is_string()) {
+    err = "id missing";
+    return false;
+  }
+  const std::string show = j.contains("show") && j["show"].is_string() ? j["show"].get<std::string>() : "";
+  std::string sound;
+  const bool hasSound = j.contains("sound") && j["sound"].is_string();
+  if (hasSound) sound = j["sound"].get<std::string>();
+  if (!displays_->set(j["id"].get<std::string>(), show, hasSound ? &sound : nullptr, err)) return false;
+  save();
+  return true;
+}
+
+void Switcher::identifyDisplays() {
+  if (displays_) displays_->identify();
 }
 
 void Switcher::openExt(ExtAudio& x) {
@@ -469,6 +499,15 @@ void Switcher::signalTick(int m) {
 FramePtr Switcher::inputFrame(int input) {
   if (input < 1 || input > nSlots) return nullptr;
   return slots_[input - 1].rx.latest();
+}
+
+std::shared_ptr<AudioTap> Switcher::mixAudioTap(int m0) {
+  auto t = std::make_shared<AudioTap>();
+  if (m0 >= 0 && m0 < kMaxMixes) {
+    std::lock_guard<std::mutex> l(mixes_[m0].tapMu);
+    mixes_[m0].taps.push_back(t);
+  }
+  return t;
 }
 
 FramePtr Switcher::mixOutput(int m0) {
@@ -697,6 +736,17 @@ void Switcher::mixLoop(int m) {
       mx.audio->push(L.data(), R.data(), n);
       if (strm) strm->pushAudio(L.data(), R.data(), n);
       if (rec) rec->pushAudio(L.data(), R.data(), n);
+      {
+        std::lock_guard<std::mutex> tl2(mx.tapMu);
+        for (auto it = mx.taps.begin(); it != mx.taps.end();) {
+          if (auto t = it->lock()) {
+            t->push(L.data(), R.data(), n);
+            ++it;
+          } else {
+            it = mx.taps.erase(it);  // that screen stopped
+          }
+        }
+      }
     }
 
     FramePtr done = std::move(out);
@@ -1430,6 +1480,7 @@ json Switcher::state() {
   j["sources"] = src;
   j["discovery"] = {{"extraIps", extraIps}, {"groups", groups}, {"count", (int)src.size()}};
   j["network"] = networkJson();
+  j["displays"] = displays_ ? displays_->state() : json{{"screens", json::array()}, {"browser", false}};
   j["inputs"] = json::array();
   for (int i = 0; i < nSlots; i++) {
     FramePtr f = slots_[i].rx.latest();
@@ -1631,6 +1682,7 @@ void Switcher::save() {
     j["network"] = {{"adapter", netId_}, {"adapterName", netName_}, {"restrict", netRestrict_},
                     {"aes67Adapter", aesId_}, {"aes67AdapterName", aesName_}};
   }
+  j["displays"] = displays_ ? displays_->saveJson() : displaysSaved_;
   std::ofstream(cfg_.configPath) << j.dump(2);
 }
 
@@ -1765,6 +1817,7 @@ void Switcher::load() {
       netRestrict_ = j["network"].value("restrict", false);
     }
     if (j.contains("lt")) lt_.set(j["lt"]);
+    if (j.contains("displays") && j["displays"].is_array()) displaysSaved_ = j["displays"];
     audioLatencyMs_ = std::clamp(j.value("audioLatencyMs", 60), 20, 500);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "[config] ignoring bad config: %s\n", e.what());

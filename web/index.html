@@ -99,6 +99,15 @@ details.ltsty summary{cursor:pointer;color:var(--mut);margin:14px 0 8px;font-siz
 .ltpv img{position:absolute}.ltpv img.full{inset:0;width:100%;height:100%}
 .ltpv .pmsg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mut);font-size:12px;text-align:center;padding:20px}
 .ltstat{font-size:12px;color:var(--mut)}.ltstat.dirty{color:#e5a000}
+.scrlist{display:flex;flex-direction:column;gap:8px;max-width:900px}
+.scr{display:grid;grid-template-columns:44px minmax(0,1fr) 210px;gap:4px 12px;align-items:center;background:#151a20;border:1px solid var(--line);border-radius:8px;padding:10px}
+.scr.on{border-color:var(--pvw)}.scr.gone{opacity:.6}
+.scr .num{grid-column:1;grid-row:1/4;align-self:start;width:40px;height:40px;border-radius:6px;background:#252c36;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:18px}
+.scr.on .num{background:var(--pvw)}
+.scr .nm{font-weight:600;grid-column:2;grid-row:1}.scr select[data-i]{grid-column:3;grid-row:1/3;width:100%}
+.scr .st{font-size:12px;color:var(--mut);grid-column:2;grid-row:2}.scr .st.err{color:#ff9f43}
+.scr .snd{grid-column:2/4;grid-row:3;display:flex;gap:8px;align-items:center;font-size:12px;color:var(--mut);margin-top:4px}
+.scr .snd select{width:auto;max-width:330px;min-width:0}
 </style>
 </head>
 <body>
@@ -179,6 +188,12 @@ details.ltsty summary{cursor:pointer;color:var(--mut);margin:14px 0 8px;font-siz
       <div class="cols" id="omixes"></div>
       <div class="grid2" style="margin-top:14px"><label>NDI output name</label><input type="text" id="oname" maxlength="40"></div>
       <div class="row"><button class="btn auto" id="oapply">Apply</button><button class="btn" id="ocopy">Copy Mix 1 format to the other mixes</button><span id="oerr" class="sub" style="margin:0"></span></div>
+    </div>
+    <div class="panel" style="margin-bottom:16px">
+      <h2>Screens on this PC</h2>
+      <div class="sub">Show a mix or the multiview on a screen plugged into this PC's graphics card (HDMI, DisplayPort or DVI), for example a confidence monitor, a TV in the foyer or a projector. A mix is shown full screen at the screen's own refresh rate, with black bars if the shapes differ. The multiview opens full screen in Edge or Chrome. Your choices are remembered, also for a screen that is unplugged and plugged back in. To close an output on the screen itself, click it and press Alt+F4. A screen showing a mix can also play its sound: choose the screen's own HDMI / DisplayPort sound under <b>Sound</b> (it is chosen for you when Windows names it after the screen), or any other playback device.</div>
+      <div id="scrlist" class="scrlist"></div>
+      <div class="row"><button class="btn" id="scrid">Identify screens</button><span id="scrmsg" class="sub" style="margin:0"></span></div>
     </div>
     <div class="panel">
       <h2>Streaming (RTMP / SRT)</h2>
@@ -348,6 +363,7 @@ function render(s){
   renderAudio(s);
   renderOutput(s);
   renderLayout(s);
+  renderScreens(s);
   renderDiscovery(s);
 }
 
@@ -593,6 +609,49 @@ $('#lup').onchange=async e=>{
   await loadGraphics();$('#lgfx').value=f.name;ltMark(true);
 };
 async function ltToggle(m){if(ltDirty&&!(await ltApply()))return;render(await api(`mix/${m}/lt`,{}));}
+
+// ---- screens on this PC: a mix or the multiview full screen on a monitor plugged into the graphics card
+let scrKey='';
+const hzOf=h=>({23:23.976,29:29.97,59:59.94,119:119.88}[h]||h);
+function scrHint(sc,s){  // a mix whose frame rate does not divide into the screen's refresh rate judders a little
+  if(!sc.show.startsWith('mix:')||!sc.hz)return '';
+  const m=+sc.show.slice(4),o=s.output&&s.output.mixes[m-1];if(!o)return '';
+  const hz=hzOf(sc.hz),r=hz/o.fps;
+  return Math.abs(r-Math.round(r))>0.01?` Tip: the screen runs at ${hz} Hz and Mix ${m} at ${o.fps} fps, so motion can look slightly uneven. A ${Math.round(o.fps)===30||Math.round(o.fps)===60?'59.94 or 60':'matching'} Hz setting on the screen, or a mix frame rate that divides into ${hz}, makes it smooth.`:'';
+}
+function renderScreens(s){
+  const d=s.displays;if(!d)return;
+  const list=d.screens||[];
+  const k=JSON.stringify([list.map(x=>[x.id,x.number,x.name,x.width,x.height,x.hz,x.primary,x.connected,x.show,x.sound,x.suggestedSound]),d.browser,d.soundDevices,NM]);
+  if(k!==scrKey&&!$('#scrlist').contains(document.activeElement)){
+    scrKey=k;
+    const sndOpts=sc=>'<option value="">No sound</option>'+(d.soundDevices||[]).map(x=>`<option value="${esc(x.id)}">${esc(x.name)}${x.id===sc.suggestedSound?' (this screen)':''}</option>`).join('')+
+      (sc.sound&&!(d.soundDevices||[]).some(x=>x.id===sc.sound)?`<option value="${esc(sc.sound)}">${esc(sc.soundName||'Sound device')} (not connected)</option>`:'');
+    const opts=sc=>'<option value="">Nothing</option>'+range(NM).map(m=>`<option value="mix:${m}">Mix ${m}</option>`).join('')+
+      `<option value="multiview"${d.browser?'':' disabled'}>Multiview${d.browser?'':' (needs Edge or Chrome)'}</option>`+
+      (sc.show.startsWith('mix:')&&+sc.show.slice(4)>NM?`<option value="${sc.show}">Mix ${sc.show.slice(4)} (not in use)</option>`:'');
+    $('#scrlist').innerHTML=list.length?list.map((sc,i)=>`<div class="scr${sc.show&&sc.connected?' on':''}${sc.connected?'':' gone'}" id="scr${i}">
+      <div class="num">${sc.connected?sc.number:'–'}</div>
+      <div class="nm">${esc(sc.name)}${sc.primary?' <span class="tag">MAIN SCREEN</span>':''}</div>
+      <select data-i="${i}">${opts(sc)}</select>
+      ${sc.show.startsWith('mix:')?`<div class="snd">Sound <select class="sndsel">${sndOpts(sc)}</select> <span class="sst2"></span></div>`:''}
+      <div class="st">${sc.connected?`${sc.width} × ${sc.height} · ${hzOf(sc.hz)} Hz`:'Not connected. It comes back when the screen is plugged in again; choose Nothing to forget it.'} <span class="sst"></span></div>
+    </div>`).join(''):'<div class="sub">No screens found.</div>';
+    list.forEach((sc,i)=>{const ss=$(`#scr${i} .sndsel`);if(!ss)return;ss.value=sc.sound;
+      ss.onchange=async()=>{const r=await fetch('/api/display',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:sc.id,show:sc.show,sound:ss.value})});
+        const st=await r.json();setText($('#scrmsg'),st.error||'');ss.blur();scrKey='';render(st);};});
+    list.forEach((sc,i)=>{const sel=$(`#scr${i} select[data-i]`);sel.value=sc.show;
+      sel.onchange=async()=>{
+        if(sc.primary&&sel.value&&!confirm('This is the main screen of this PC. The output will cover the whole desktop, including this browser if it is on that screen.\n\nTo close it again, click it and press Alt+F4, or set it back to Nothing from another device.\n\nShow it on the main screen?')){sel.value=sc.show;return;}
+        const r=await fetch('/api/display',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:sc.id,show:sel.value})});
+        const st=await r.json();setText($('#scrmsg'),st.error||'');sel.blur();scrKey='';render(st);};});
+  }
+  list.forEach((sc,i)=>{const el=$(`#scr${i} .sst`);if(!el)return;
+    let t=sc.show&&sc.status&&sc.connected?' · '+sc.status:'';
+    t+=scrHint(sc,s);setText(el,t);el.parentElement.classList.toggle('err',/error|another screen|not in use/.test(sc.status||''));
+    const s2=$(`#scr${i} .sst2`);if(s2){setText(s2,sc.sound?sc.soundStatus:'');s2.style.color=/waiting|error/.test(sc.soundStatus||'')?'#ff9f43':'';}});
+}
+$('#scrid').onclick=async()=>{await api('display/identify',{});setText($('#scrmsg'),'Each screen shows its number for a few seconds.');setTimeout(()=>setText($('#scrmsg'),''),4000);};
 
 // ---- audio console
 const EXTS=4;  // external (sound card) audio inputs

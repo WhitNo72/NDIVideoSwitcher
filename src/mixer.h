@@ -14,6 +14,7 @@
 #include "audio.h"
 #include "common.h"
 #include "decklink_out.h"
+#include "display_out.h"
 #include "gpu.h"
 #include "lowerthird.h"
 #include "ndi_io.h"
@@ -40,6 +41,7 @@ struct SwitcherConfig {
   // same, unless --inputs / --mixes were given (layoutFromCli).
   int layoutInputs = kDefaultSlots, layoutMixes = kDefaultMixes;
   bool layoutFromCli = false;
+  int webPort = 8080;  // for the multiview shown on a screen of this PC
 };
 
 // Inputs are addressed 1..nSlots, 0 = black. Mixes are addressed 1..nMixes.
@@ -88,6 +90,8 @@ class Switcher {
   // JPEG preview, 16:9 with the source letterboxed. kind: pgm|pvw|in. width 64..1280, quality 20..95.
   std::vector<uint8_t> thumb(const std::string& kind, int idx, int width = 320, int quality = 60);
   FramePtr mixOutput(int mix0);                                  // 0-based
+  // A copy of a mix's sound (0-based), fed for as long as the caller keeps the returned tap.
+  std::shared_ptr<AudioTap> mixAudioTap(int mix0);
 
   // RTMP / SRT out of a mix. {"action":"start"|"stop"|"toggle", "url", "key", "bitrateKbps", "height",
   // "encoder":"x264|nvenc|qsv|amf", "keyintSec", "audioKbps"}: any subset; settings are remembered.
@@ -110,6 +114,9 @@ class Switcher {
   // {"label", "device" (endpoint id, "" = off), "deviceName", "chans":"1-2"|"3", "gain", "pan", "mute",
   //  "delayMs", "route":{"1":"afv|on|off","2":...}, "follow": 0..nSlots (the input whose video afv follows)}.
   bool setExtAudio(int ext, const nlohmann::json& j);
+  // Screens of this PC: {"id": screen id from state().displays, "show": "" | "multiview" | "mix:N"}.
+  bool setDisplay(const nlohmann::json& j, std::string& err);
+  void identifyDisplays();
 
  private:
   using Clock = std::chrono::steady_clock;
@@ -177,6 +184,8 @@ class Switcher {
     FramePtr out;
     std::shared_ptr<NdiSender> sender;  // guarded by sm: NDI output can be switched on and off while the mix runs
     std::shared_ptr<AudioFifo> audio = std::make_shared<AudioFifo>();
+    std::mutex tapMu;                           // guards taps
+    std::vector<std::weak_ptr<AudioTap>> taps;  // screens playing this mix's sound
     std::atomic<float> peakL{0.f}, peakR{0.f}, grDb{0.f};  // master meters
     std::atomic<bool> cardDriven{false};
     std::atomic<bool> run{false};  // this mix's thread should keep running
@@ -239,6 +248,8 @@ class Switcher {
   // settings of inputs and mixes beyond a smaller layout survive until the layout grows again.
   int keepSlots_ = 0, keepMixes_ = 0;
   std::array<std::unique_ptr<DeckLinkOutput>, kMaxMixes> card_;
+  nlohmann::json displaysSaved_ = nlohmann::json::array();  // screen choices read from the settings file
+  std::unique_ptr<DisplayManager> displays_;                 // created by start(), removed first when stopping
   std::atomic<bool> running_{false};
   std::mutex cfgMu_;
   struct ThumbEntry {
