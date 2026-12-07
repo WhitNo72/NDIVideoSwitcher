@@ -8,9 +8,13 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <mutex>
+#include <random>
 #include <set>
 #include <sstream>
 #include <thread>
@@ -288,6 +292,15 @@ bool parseSdp(const std::string& sdp, Aes67Stream& s) {
   return true;
 }
 
+// Streams this program sends ("addr:port"): their announcements come back to the listener, and are left out of the
+// list so a mix cannot be picked as an input of itself.
+std::mutex g_ownMu;
+std::multiset<std::string> g_own;
+bool ownStream(const std::string& addr, int port) {
+  std::lock_guard<std::mutex> l(g_ownMu);
+  return g_own.count(addr + ":" + std::to_string(port)) > 0;
+}
+
 // ------------------------------------------------------------------ SAP listener (one for the whole program)
 struct Sap {
   std::mutex m;
@@ -392,7 +405,7 @@ struct Sap {
     std::vector<Aes67Stream> out;
     std::set<std::string> ids;
     for (auto& [k, e] : streams)
-      if (ids.insert(e.s.id).second) out.push_back(e.s);
+      if (!ownStream(e.s.addr, e.s.port) && ids.insert(e.s.id).second) out.push_back(e.s);
     std::sort(out.begin(), out.end(), [](const Aes67Stream& a, const Aes67Stream& b) { return a.name < b.name; });
     return out;
   }
@@ -422,7 +435,569 @@ bool resolve(const std::string& id, const std::string& name, Aes67Stream& out) {
   out.name = name;
   return true;
 }
+
+// ------------------------------------------------------------------ PTP follower (for sending)
+// Follows the network's PTPv2 clock (IEEE 1588-2008, domain 0, the one a Dante device in AES67 mode serves) closely
+// enough to time AES67 packets: Sync / Follow_Up from one master, timestamped in software when they arrive. Delays on
+// the way in only ever make a Sync look older than it is, so of each second's Syncs the one that looks newest is the
+// least delayed; a straight line through the last 16 of those gives the offset and the rate between this PC's clock
+// and PTP time, to well under the 1 ms of a packet. The path delay (microseconds on a LAN) is not measured.
+constexpr const char* kPtpGroup = "224.0.1.129";
+constexpr int kPtpDomain = 0;
+
+int64_t localNs() {  // this PC's steady clock, ns
+  static const int64_t f = [] {
+    LARGE_INTEGER x;
+    QueryPerformanceFrequency(&x);
+    return (int64_t)x.QuadPart;
+  }();
+  LARGE_INTEGER c;
+  QueryPerformanceCounter(&c);
+  return (c.QuadPart / f) * 1000000000LL + (c.QuadPart % f) * 1000000000LL / f;
+}
+
+// A steady clock that reads about TAI, like PTP, for sending without a PTP clock.
+int64_t freeNs() {
+  static const int64_t base = [] {
+    FILETIME ft;
+    GetSystemTimePreciseAsFileTime(&ft);
+    const int64_t t = (int64_t)(((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime);
+    return (t - 116444736000000000LL) * 100 + 37000000000LL - localNs();  // 1601 -> 1970, UTC -> TAI
+  }();
+  return localNs() + base;
+}
+
+uint64_t be(const uint8_t* p, int n) {
+  uint64_t v = 0;
+  for (int i = 0; i < n; i++) v = v << 8 | p[i];
+  return v;
+}
+
+std::string gmText(const uint8_t* g) {
+  char b[32];
+  std::snprintf(b, sizeof b, "%02X-%02X-%02X-%02X-%02X-%02X-%02X-%02X", g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7]);
+  return b;
+}
+
+struct Ptp {
+  std::mutex m;
+  std::once_flag once;
+  std::string error;  // why it cannot listen
+  // the master followed: its port identity, and the grandmaster each port announces
+  std::string master;
+  Clock::time_point masterSeen{};
+  std::map<std::string, std::string> gmOf;
+  bool syncPending = false;
+  uint16_t syncSeq = 0;
+  int64_t syncLocal = 0, syncCorr = 0;
+  // samples: the least delayed of each second, and the line through them
+  bool winHave = false;
+  int64_t winStart = 0, winL = 0, winO = 0;
+  std::deque<std::pair<int64_t, int64_t>> hist;  // (local ns, PTP - local ns)
+  int bad = 0;
+  bool locked = false;
+  bool unsteady = false;  // a master is sending, but its time arrives too unevenly to follow
+  int64_t lRef = 0, oBase = 0;
+  double a = 0, b = 0;  // offset = oBase + a + b * seconds since lRef
+  Clock::time_point lastSample{};
+
+  void start() {
+    std::call_once(once, [this] { std::thread([this] { loop(); }).detach(); });
+  }
+
+  // PTP time now, and the grandmaster's id, while a master is followed.
+  bool now(int64_t& ns, std::string& gm) {
+    std::lock_guard<std::mutex> l(m);
+    if (!locked || Clock::now() - lastSample > std::chrono::seconds(30)) return false;  // holds over through gaps (Wi-Fi)
+    const int64_t t = localNs();
+    ns = t + offsetAt(t);
+    auto it = gmOf.find(master);
+    gm = it != gmOf.end() ? it->second : gmText((const uint8_t*)master.data());
+    return true;
+  }
+
+  // Why no PTP time is given: "" = no master heard.
+  std::string lastError() {
+    std::lock_guard<std::mutex> l(m);
+    if (!error.empty()) return error;
+    if (unsteady && Clock::now() - lastSample < std::chrono::seconds(5))
+      return "A PTP clock was found, but its time arrives too unevenly to follow (over Wi-Fi it always does), so the "
+             "stream is timed by this PC and Dante will not play it. Use a wired connection to the Dante network.";
+    return "";
+  }
+
+  int64_t offsetAt(int64_t t) const { return oBase + (int64_t)std::llround(a + b * (double)(t - lRef) * 1e-9); }
+
+  void reset() {  // caller holds m
+    master.clear();
+    syncPending = winHave = locked = unsteady = false;
+    hist.clear();
+    bad = 0;
+  }
+
+  void loop() {
+    McastSocket ev, gen;  // event (319: Sync) and general (320: Follow_Up, Announce) messages
+    std::vector<char> buf(2048);
+    unsigned ifGen = ~0u;
+    auto lastJoin = Clock::now();
+    for (;;) {
+      const std::string ip = chosenIp();
+      if (ifGen != g_ifGen.load() || ip != ev.ifIp || ev.s == INVALID_SOCKET || gen.s == INVALID_SOCKET) {
+        {
+          std::lock_guard<std::mutex> l(m);
+          if (ifGen != g_ifGen.load()) reset();
+        }
+        ifGen = g_ifGen.load();
+        ev.close();
+        gen.close();
+        std::string err;
+        if (ip == "-") {
+          std::this_thread::sleep_for(std::chrono::seconds(1));
+          continue;
+        }
+        if (!ev.open(kPtpGroup, 319, ip, err) || !gen.open(kPtpGroup, 320, ip, err)) {
+          ev.close();
+          gen.close();
+          std::lock_guard<std::mutex> l(m);
+          error = "Cannot listen for the PTP clock (UDP ports 319 and 320): " + err;
+        } else {
+          std::lock_guard<std::mutex> l(m);
+          error.clear();
+        }
+        if (ev.s == INVALID_SOCKET) {
+          std::this_thread::sleep_for(std::chrono::seconds(2));
+          continue;
+        }
+      }
+      if (Clock::now() - lastJoin > std::chrono::seconds(5)) {
+        lastJoin = Clock::now();
+        ev.join();
+        gen.join();
+      }
+      fd_set rs;
+      FD_ZERO(&rs);
+      FD_SET(ev.s, &rs);
+      FD_SET(gen.s, &rs);
+      timeval tv{0, 100000};
+      const int r = select(0, &rs, nullptr, nullptr, &tv);
+      const int64_t t = localNs();  // as close to the arrival as software gets
+      if (r < 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        continue;
+      }
+      if (r == 0) continue;
+      for (McastSocket* s : {&ev, &gen})
+        if (FD_ISSET(s->s, &rs)) {
+          const int n = s->recv(buf.data(), (int)buf.size(), nullptr);
+          if (n >= 44) handle((const uint8_t*)buf.data(), n, t);
+        }
+    }
+  }
+
+  void handle(const uint8_t* p, int n, int64_t t) {
+    if ((p[1] & 0x0F) != 2 || p[4] != kPtpDomain) return;
+    const int type = p[0] & 0x0F;
+    const std::string port((const char*)p + 20, 10);
+    const uint16_t seq = (uint16_t)be(p + 30, 2);
+    const int64_t corr = (int64_t)be(p + 8, 8) >> 16;  // ns
+    auto stamp = [&] { return (int64_t)be(p + 34, 6) * 1000000000LL + (int64_t)be(p + 40, 4); };
+    std::lock_guard<std::mutex> l(m);
+    if (type == 0xB) {  // Announce: remember the grandmaster behind this port
+      if (n >= 61) gmOf[port] = gmText(p + 53);
+      return;
+    }
+    if (type == 0x0) {  // Sync
+      const auto now = Clock::now();
+      if (port != master && (master.empty() || now - masterSeen > std::chrono::seconds(3))) {
+        reset();  // first master, or the old one went quiet: follow this one
+        master = port;
+      }
+      if (port != master) return;
+      masterSeen = now;
+      if (p[6] & 0x02) {  // two-step: the precise time follows in a Follow_Up
+        syncPending = true;
+        syncSeq = seq;
+        syncLocal = t;
+        syncCorr = corr;
+      } else {
+        sample(t, stamp() + corr);
+      }
+    } else if (type == 0x8) {  // Follow_Up
+      if (port != master || !syncPending || seq != syncSeq) return;
+      syncPending = false;
+      sample(syncLocal, stamp() + corr + syncCorr);
+    }
+  }
+
+  void sample(int64_t t, int64_t ptpNs) {  // caller holds m
+    const int64_t o = ptpNs - t;
+    lastSample = Clock::now();
+    if (!winHave) {
+      winHave = true;
+      winStart = winL = t;
+      winO = o;
+    } else if (o > winO) {
+      winL = t;
+      winO = o;
+    }
+    if (t - winStart < 1000000000LL) return;
+    winHave = false;
+    if (locked) {
+      if (std::llabs(winO - offsetAt(winL)) > 1000000) {  // more than 1 ms off the line
+        if (++bad < 5) return;                           // a stray: leave it out
+        hist.clear();                                    // five in a row: the clock jumped, start again
+        locked = false;
+      }
+      bad = 0;
+    }
+    hist.emplace_back(winL, winO);
+    while (hist.size() > 16) hist.pop_front();
+    lRef = hist.back().first;
+    oBase = hist.back().second;
+    const double N = (double)hist.size();
+    double sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (auto& [hl, ho] : hist) {
+      const double x = (double)(hl - lRef) * 1e-9, y = (double)(ho - oBase);
+      sx += x;
+      sy += y;
+      sxx += x * x;
+      sxy += x * y;
+    }
+    const double den = N * sxx - sx * sx;
+    b = den > 0 ? std::clamp((N * sxy - sx * sy) / den, -500000.0, 500000.0) : 0;  // ns per s, at most 500 ppm
+    a = (sy - b * sx) / N;
+    // Followed only once the points lie on the line: within 1 ms, at a plausible rate. Over Wi-Fi, which holds
+    // multicast back for tens of milliseconds at random, they never do.
+    double worst = 0;
+    for (auto& [hl, ho] : hist) worst = std::max(worst, std::fabs((double)(ho - offsetAt(hl))));
+    locked = hist.size() >= 4 && worst < 1e6 && std::fabs(b) < 200000.0;
+    unsteady = hist.size() >= 4 && !locked;
+  }
+};
+
+Ptp& ptp() {
+  static Ptp p;
+  return p;
+}
+
+// The address to send from when every adapter is used: the connected adapter with a default gateway (the real
+// network rather than a virtual one), else the one Windows routes `dst` through.
+std::string routeIp(const in_addr& dst);
+std::string autoSendIp(const in_addr& dst) {
+  for (const auto& a : netAdapters())
+    if (a.up && a.gateway && !a.ips.empty()) return a.ips.front();
+  return routeIp(dst);
+}
+
+std::string routeIp(const in_addr& dst) {
+  SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (s == INVALID_SOCKET) return "";
+  sockaddr_in to{};
+  to.sin_family = AF_INET;
+  to.sin_port = htons(9);
+  to.sin_addr = dst;
+  std::string ip;
+  sockaddr_in me{};
+  int ml = sizeof me;
+  if (connect(s, (sockaddr*)&to, sizeof to) == 0 && getsockname(s, (sockaddr*)&me, &ml) == 0 &&
+      me.sin_addr.s_addr != 0)
+    ip = ipText(me.sin_addr);
+  closesocket(s);
+  return ip;
+}
+
+uint32_t randomU32() {
+  static std::mt19937 rng((uint32_t)std::chrono::high_resolution_clock::now().time_since_epoch().count() ^
+                          (uint32_t)GetCurrentProcessId());
+  static std::mutex mu;
+  std::lock_guard<std::mutex> l(mu);
+  return rng();
+}
 }  // namespace
+
+// ------------------------------------------------------------------ sender
+struct Aes67Sender::Impl {
+  static constexpr int kFrames = 48;      // 1 ms at 48 kHz: the AES67 default packet time
+  static constexpr int kChunk = 480;      // read the mix's sound 10 ms at a time
+  static constexpr int kPt = 96;
+  std::function<std::shared_ptr<AudioTap>()> makeTap;
+  std::mutex m;  // guards st
+  Aes67SendStatus st;
+  Aes67SendSettings cfg;
+  std::thread th;
+  std::atomic<bool> stopFlag{false};
+  bool running = false;
+
+  void set(const char* state, const std::string& err, const std::string& ip, bool p, const std::string& gm) {
+    std::lock_guard<std::mutex> l(m);
+    st.state = state;
+    st.error = err;
+    st.ip = ip;
+    st.ptp = p;
+    st.gm = gm;
+  }
+
+  void run(Aes67SendSettings s) {
+    winperf::RtScope rt("Pro Audio");
+    winperf::PrecisionTimer timer;
+    ptp().start();
+    std::shared_ptr<AudioTap> tap = makeTap();
+    in_addr dst{};
+    inet_pton(AF_INET, s.addr.c_str(), &dst);
+    const uint32_t ssrc = randomU32(), sessId = randomU32() & 0x7FFFFFFF;
+    const uint16_t sapHash = (uint16_t)(randomU32() | 1);
+    uint16_t seq = (uint16_t)randomU32();
+    unsigned sdpVer = 1;
+    std::vector<float> chunk(2 * kChunk, 0.f);
+    int chunkPos = kChunk;
+    std::vector<uint8_t> pkt(12 + kFrames * 2 * 3);
+    SOCKET so = INVALID_SOCKET;
+    std::string ip, gm, lastGm;
+    unsigned ifGen = ~0u;
+    bool haveNext = false, lastPtp = false, sapDue = true;
+    int64_t next = 0;
+    auto lastSap = Clock::now();
+
+    auto sendSap = [&](bool del) {
+      std::string sapAddr;
+      int sapPort;
+      {
+        std::lock_guard<std::mutex> l(g_sapMu);
+        sapAddr = g_sapAddr;
+        sapPort = g_sapPort;
+      }
+      std::ostringstream sdp;
+      sdp << "v=0\r\no=- " << sessId << " " << sdpVer << " IN IP4 " << ip << "\r\ns=" << s.name
+          << "\r\nc=IN IP4 " << s.addr << "/32\r\nt=0 0\r\n";
+      if (lastPtp) sdp << "a=clock-domain:PTPv2 " << kPtpDomain << "\r\n";
+      sdp << "m=audio " << s.port << " RTP/AVP " << kPt << "\r\nc=IN IP4 " << s.addr << "/32\r\na=rtpmap:" << kPt
+          << " L24/" << kAudioRate << "/2\r\na=recvonly\r\na=ptime:1\r\na=framecount:" << kFrames << "\r\n";
+      if (lastPtp)
+        sdp << "a=ts-refclk:ptp=IEEE1588-2008:" << lastGm << ":" << kPtpDomain << "\r\na=mediaclk:direct=0\r\n";
+      else
+        sdp << "a=ts-refclk:local\r\na=mediaclk:direct=0\r\n";
+      const std::string body = sdp.str();
+      std::vector<uint8_t> p = {(uint8_t)(del ? 0x24 : 0x20), 0, (uint8_t)(sapHash >> 8), (uint8_t)sapHash};
+      in_addr me{};
+      inet_pton(AF_INET, ip.c_str(), &me);
+      const auto* mb = (const uint8_t*)&me;
+      p.insert(p.end(), mb, mb + 4);
+      const char type[] = "application/sdp";
+      p.insert(p.end(), type, type + sizeof type);  // with its terminating 0
+      p.insert(p.end(), body.begin(), body.end());
+      sockaddr_in to{};
+      to.sin_family = AF_INET;
+      to.sin_port = htons((u_short)sapPort);
+      inet_pton(AF_INET, sapAddr.c_str(), &to.sin_addr);
+      sendto(so, (const char*)p.data(), (int)p.size(), 0, (sockaddr*)&to, sizeof to);
+      lastSap = Clock::now();
+    };
+    auto closeSock = [&] {
+      if (so == INVALID_SOCKET) return;
+      sendSap(true);
+      closesocket(so);
+      so = INVALID_SOCKET;
+    };
+
+    sockaddr_in to{};
+    to.sin_family = AF_INET;
+    to.sin_port = htons((u_short)s.port);
+    to.sin_addr = dst;
+    std::string ifName, want;
+    auto adapterAt = Clock::now(), dropAt = Clock::now(), statusAt = Clock::time_point{};
+    int dropped = 0, droppedLast = 0;
+    while (!stopFlag) {
+      // the adapter: the AES67 one, or the one to the real network (looked at once a second, or when the choice changes)
+      if (so == INVALID_SOCKET || ifGen != g_ifGen.load() || Clock::now() - adapterAt > std::chrono::seconds(1)) {
+        adapterAt = Clock::now();
+        want = chosenIp(&ifName);
+        if (want == "-") {
+          closeSock();
+          set("waiting", missingText(ifName), "", false, "");
+          std::this_thread::sleep_for(std::chrono::milliseconds(500));
+          continue;
+        }
+        if (want.empty()) want = autoSendIp(dst);
+        if (want.empty()) {
+          closeSock();
+          set("waiting", "No network connection to send on.", "", false, "");
+          std::this_thread::sleep_for(std::chrono::milliseconds(500));
+          continue;
+        }
+      }
+      if (so == INVALID_SOCKET || want != ip || ifGen != g_ifGen.load()) {
+        closeSock();
+        ip = want;
+        ifGen = g_ifGen.load();
+        so = WSASocketW(AF_INET, SOCK_DGRAM, IPPROTO_UDP, nullptr, 0, WSA_FLAG_NO_HANDLE_INHERIT);
+        sockaddr_in me{};
+        me.sin_family = AF_INET;
+        inet_pton(AF_INET, ip.c_str(), &me.sin_addr);
+        DWORD ttl = 32, loop = 1;
+        if (so == INVALID_SOCKET || bind(so, (sockaddr*)&me, sizeof me) != 0 ||
+            setsockopt(so, IPPROTO_IP, IP_MULTICAST_IF, (const char*)&me.sin_addr, sizeof me.sin_addr) != 0) {
+          if (so != INVALID_SOCKET) closesocket(so);
+          so = INVALID_SOCKET;
+          set("waiting", "Could not open a network socket on " + ip + ".", ip, false, "");
+          std::this_thread::sleep_for(std::chrono::seconds(1));
+          continue;
+        }
+        setsockopt(so, IPPROTO_IP, IP_MULTICAST_TTL, (const char*)&ttl, sizeof ttl);
+        setsockopt(so, IPPROTO_IP, IP_MULTICAST_LOOP, (const char*)&loop, sizeof loop);
+        u_long nb = 1;  // never wait for the adapter (Wi-Fi can hold a send for seconds): drop the packet instead
+        ioctlsocket(so, FIONBIO, &nb);
+        haveNext = false;
+        sapDue = true;
+      }
+
+      // the media clock: PTP time if a master is followed, else this PC's
+      int64_t ns = 0;
+      const bool locked = ptp().now(ns, gm);
+      if (!locked) {
+        ns = freeNs();
+        gm.clear();
+      }
+      if (locked != lastPtp || gm != lastGm) {  // the clock changed: say so in the announcement, and realign
+        lastPtp = locked;
+        lastGm = gm;
+        sdpVer++;
+        sapDue = true;
+        haveNext = false;
+      }
+      const int64_t now = (ns / 1000000000LL) * kAudioRate + (ns % 1000000000LL) * kAudioRate / 1000000000LL;
+      if (!haveNext || now - next > kAudioRate / 10 || next - now > kAudioRate / 10) {
+        next = now - now % kFrames - kFrames;  // (re)align, e.g. after the clock stepped or the PC stalled
+        haveNext = true;
+      }
+      // every packet whose last sample time has passed
+      for (int sent = 0; next + kFrames <= now && sent < 50; sent++) {
+        uint8_t* p = pkt.data();
+        const uint32_t ts = (uint32_t)next;
+        p[0] = 0x80;
+        p[1] = kPt;
+        p[2] = (uint8_t)(seq >> 8);
+        p[3] = (uint8_t)seq;
+        p[4] = (uint8_t)(ts >> 24);
+        p[5] = (uint8_t)(ts >> 16);
+        p[6] = (uint8_t)(ts >> 8);
+        p[7] = (uint8_t)ts;
+        p[8] = (uint8_t)(ssrc >> 24);
+        p[9] = (uint8_t)(ssrc >> 16);
+        p[10] = (uint8_t)(ssrc >> 8);
+        p[11] = (uint8_t)ssrc;
+        uint8_t* q = p + 12;
+        for (int i = 0; i < kFrames; i++) {
+          if (chunkPos >= kChunk) {
+            tap->read(chunk.data(), kChunk);
+            chunkPos = 0;
+          }
+          for (int c = 0; c < 2; c++) {
+            const float x = std::clamp(chunk[2 * chunkPos + c], -1.f, 1.f);
+            const int32_t v = (int32_t)std::lrintf(x * 8388607.f);
+            *q++ = (uint8_t)(v >> 16);
+            *q++ = (uint8_t)(v >> 8);
+            *q++ = (uint8_t)v;
+          }
+          chunkPos++;
+        }
+        if (sendto(so, (const char*)p, (int)pkt.size(), 0, (sockaddr*)&to, sizeof to) < 0) dropped++;
+        seq++;
+        next += kFrames;
+      }
+      if (sapDue || Clock::now() - lastSap > std::chrono::seconds(5)) {
+        sendSap(false);
+        sapDue = false;
+      }
+      if (Clock::now() - dropAt > std::chrono::seconds(5)) {  // packets the adapter would not take, per 5 s
+        dropAt = Clock::now();
+        droppedLast = dropped;
+        dropped = 0;
+      }
+      if (Clock::now() - statusAt < std::chrono::milliseconds(200)) {
+        timer.sleepUntil(std::chrono::steady_clock::now() + std::chrono::microseconds(1000));
+        continue;
+      }
+      statusAt = Clock::now();
+      std::string warn;
+      if (droppedLast > 0)
+        warn = "The network adapter " + (ifName.empty() ? ip : ifName + " (" + ip + ")") + " is not keeping up: " +
+               std::to_string(droppedLast) + " packets were dropped in 5 seconds, so the sound breaks up. AES67 needs a "
+               "wired network (not Wi-Fi). ";
+      if (!locked) {
+        const std::string pe = ptp().lastError();
+        warn += !pe.empty() ? pe
+                            : "No PTP clock on this network, so the stream is timed by this PC and Dante will not play "
+                              "it. Is a Dante device with AES67 mode on connected to " +
+                                  (ifName.empty() ? ip : ifName + " (" + ip + ")") + "?";
+      }
+      while (!warn.empty() && warn.back() == ' ') warn.pop_back();
+      set("live", warn, ip, locked, lastGm);
+      timer.sleepUntil(std::chrono::steady_clock::now() + std::chrono::microseconds(1000));
+    }
+    closeSock();
+  }
+};
+
+std::string aes67DefaultSendAddr(int mix) { return "239.69.200." + std::to_string(std::clamp(mix, 1, 254)); }
+
+bool aes67CheckSend(const Aes67SendSettings& s, std::string& err) {
+  in_addr a{};
+  if (inet_pton(AF_INET, s.addr.c_str(), &a) != 1 || !isMulticast(a)) {
+    err = "The address must be a multicast address, such as 239.69.200.1.";
+    return false;
+  }
+  if ((ntohl(a.s_addr) >> 24) != 239) {
+    err = "Use a 239.x.x.x address: those stay on the local network.";
+    return false;
+  }
+  if (s.port < 1024 || s.port > 65535 || s.port % 2) {
+    err = "The port must be an even number from 1024 to 65534 (5004 is usual).";
+    return false;
+  }
+  if (s.name.empty()) {
+    err = "The stream needs a name.";
+    return false;
+  }
+  return true;
+}
+
+Aes67Sender::Aes67Sender(std::function<std::shared_ptr<AudioTap>()> tap) : d_(std::make_unique<Impl>()) {
+  d_->makeTap = std::move(tap);
+}
+
+Aes67Sender::~Aes67Sender() { stop(); }
+
+void Aes67Sender::start(const Aes67SendSettings& s) {
+  if (d_->running && d_->cfg == s) return;
+  stop();
+  d_->cfg = s;
+  {
+    std::lock_guard<std::mutex> l(g_ownMu);
+    g_own.insert(s.addr + ":" + std::to_string(s.port));
+  }
+  d_->set("waiting", "Starting.", "", false, "");
+  d_->stopFlag = false;
+  d_->running = true;
+  d_->th = std::thread([this, s] { d_->run(s); });
+}
+
+void Aes67Sender::stop() {
+  if (!d_->running) return;
+  d_->stopFlag = true;
+  if (d_->th.joinable()) d_->th.join();
+  d_->running = false;
+  {
+    std::lock_guard<std::mutex> l(g_ownMu);
+    auto it = g_own.find(d_->cfg.addr + ":" + std::to_string(d_->cfg.port));
+    if (it != g_own.end()) g_own.erase(it);
+  }
+  d_->set("off", "", "", false, "");
+}
+
+Aes67SendStatus Aes67Sender::status() {
+  std::lock_guard<std::mutex> l(d_->m);
+  return d_->st;
+}
 
 // ------------------------------------------------------------------ public
 bool isAes67Id(const std::string& id) { return id.rfind("aes67:", 0) == 0; }

@@ -2,6 +2,20 @@
 
 All notable changes to Mini Switcher are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [semantic versioning](https://semver.org/).
 
+## [3.4.0] - 2026-12-07
+
+### Added
+
+- **Sound to Dante (AES67)** on the Outputs tab: each mix's sound can be sent as an AES67 stream (stereo L24, 48 kHz, 1 ms packets, multicast, announced with SAP), which Dante devices in AES67 mode can subscribe to in Dante Controller. The RTP timestamps follow the network's PTPv2 clock (domain 0), which Dante devices in AES67 mode provide. Without a steady PTP clock it still sends, timed by the PC, and says that Dante will not play it. Default address `239.69.200.<mix>` port `5004`; name defaults to the NDI name. Saved, and started again at start-up while on. Also `POST /api/mix/{m}/aes67`.
+
+### Changed
+
+- The switcher's own AES67 streams are left out of the AES67 input list.
+
+### Other
+
+- Companion module version set to 3.4.0. The module itself is unchanged.
+
 ## [3.3.1] - 2026-12-07
 
 ### Added

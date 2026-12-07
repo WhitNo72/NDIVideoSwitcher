@@ -16,6 +16,7 @@ A small NDI video switcher for Windows 11, in the spirit of the Vizrt Mini S, co
 - **Downstream key** on each mix, from any input that carries alpha.
 - **Audio mixer** with a strip for every input, audio-follow-video, lip-sync delay and a limiter on every mix.
 - **4 external audio inputs** from any Windows sound device (Dante Virtual Soundcard, a desk's USB audio, an interface) or straight from an **AES67** network stream, such as a Dante desk with AES67 turned on.
+- **Mixes sent back to Dante** as AES67 streams, timed by the Dante network's PTP clock.
 - **Multiview** for a monitor or TV, started on any screen of the PC with one choice in the web page.
 - **Bitfocus Companion module** with actions, feedbacks, variables and presets.
 
@@ -204,6 +205,28 @@ Each mix can be recorded to a file from the **Recording** panel on the **Outputs
 
 Files are named after the NDI output name, the mix and the start time (for example `MINIS Mix 1 2026-12-05 18-11-54.mp4`) and are never overwritten. If a mix restarts because its format changed, the recording continues in a new file. A recording does not start by itself when the program starts.
 
+### Sound to Dante (AES67)
+
+Each mix's sound can be sent back onto the network as an **AES67** stream, for example to a Dante desk, amplifier or stage box. Set it up in the **Sound to Dante (AES67)** panel on the **Outputs** tab and press **Start sending**. It keeps sending, and starts again by itself when the program starts, until you press **Stop sending**.
+
+- **What is sent**: the mix's sound after its master fader, lip-sync delay and limiter, as stereo 24-bit 48 kHz in 1 ms packets (the AES67 defaults that Dante uses).
+- **Name**: what the stream is called in Dante Controller. Leave it empty to use the NDI name (`MINIS MIX 1`).
+- **Multicast address** and **port**: where the stream is sent. Each mix gets its own address, `239.69.200.1` for Mix 1, `239.69.200.2` for Mix 2 and so on, on port `5004`. Change them only if something else on the network already uses them.
+- **Adapter**: the stream goes out on the **Network adapter for AES67** chosen in the External audio inputs panel. On **Automatic** it uses the adapter to your main network (the one with a default gateway).
+
+To receive it in Dante:
+
+1. In Dante Controller, the receiving device needs **AES67 Mode** turned on (its **AES67 Config** tab), as for receiving AES67 into the switcher.
+2. The stream appears in the routing grid as a transmitter under its name, usually within a minute. Patch its two channels like any other Dante transmitter.
+3. If you hear clicks, raise the receiving device's **latency** in Dante Controller (2 ms or more).
+
+Good to know:
+
+- **It needs the Dante network's PTP clock.** Dante devices in AES67 mode share a PTPv2 clock, and the stream is timed by it so Dante can play it. With no such device on the adapter, the switcher still sends, timed by the PC, but Dante will not play it. The panel says which clock it is following, or why it is not.
+- **Use a wired connection.** Over Wi-Fi the clock cannot be followed and most packets are lost; the panel says so.
+- The switcher's own AES67 streams are left out of the AES67 list on the Inputs tab, so a mix cannot be fed back into itself.
+- Only the start of the PTP exchange is used (no delay measurement). On a wired network that is accurate to well under a millisecond, which is plenty for Dante's latency settings.
+
 ## Lower third
 
 There is one lower third. Each mix shows or hides it on its own, with a slide or fade. Set it up on the **Lower third** tab in three steps:
@@ -277,7 +300,7 @@ Good to know about AES67:
 - The network switches must pass multicast (with IGMP snooping on, as a Dante network normally has). If a strip keeps waiting, check that `switcher.exe` is allowed through Windows Firewall.
 - The switcher does not follow the PTP clock; the input buffer absorbs drift, as for every input.
 - If the desk restarts and announces the stream at a new address, the strip follows it by name.
-- Receive only: the mixes are not sent back to the Dante network.
+- To send a mix's sound back to the Dante network, see [Sound to Dante (AES67)](#sound-to-dante-aes67).
 
 ## Network adapter
 
@@ -379,6 +402,7 @@ All POST bodies are JSON, and every call returns the full state. Mixes are numbe
 | `POST /api/mix/{m}/ftb`, `/lt` | `{"on":true\|false\|"toggle"}`; `{}` toggles |
 | `POST /api/mix/{m}/dsk` | `{"input":5}` sets the key source; `{"on":true\|false\|"toggle"}` switches it; `{}` toggles |
 | `POST /api/mix/{m}/audio` | `{"volume":0..4}`, `{"mute":true\|false\|"toggle"}`, `{"delayMs":0..500}`; `{}` toggles mute |
+| `POST /api/mix/{m}/aes67` | `{"on":true\|false\|"toggle","name","address":"239.69.200.1","port":5004}`, any subset; saved, and started again at start-up while on. `name` `""` = the NDI name. Each mix in the state has `aes67` (`on`, `sendName`, `state`: `off`\|`waiting`\|`live`, `error`, `ip`, `ptp`, `gm`) |
 | `POST /api/mix/{m}/record` | `{"action":"start"\|"stop"\|"toggle","folder","format":"mp4"\|"mov"\|"mkv","encoder":"x264"\|"nvenc"\|"qsv"\|"amf","bitrateKbps","audioKbps"}`. Without `action` it only saves the settings. Each mix in the state has `record` (`active`, `seconds`, `file`, `error`, ...) |
 | `POST /api/mix/{m}/stream` | `{"action":"start"\|"stop"\|"toggle","url","key","encoder","bitrateKbps","height","keyintSec","audioKbps"}`, any subset; settings are remembered. The key is never returned. Each mix in the state has `stream` (`state`, `error`, ...) |
 | `POST /api/lt` | `{"line1","line2","accent","bg","text","bgAlpha","position":"left"\|"right","marginX","marginBottom","graphic":"file.png","mode":"strap"\|"fullscreen","input":0..}`. `"input"` above 0 makes that video input the lower third; `"graphic":""` with `"input":0` is the text strap |

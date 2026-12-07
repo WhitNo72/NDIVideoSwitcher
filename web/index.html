@@ -196,6 +196,11 @@ details.ltsty summary{cursor:pointer;color:var(--mut);margin:14px 0 8px;font-siz
       <div id="scrlist" class="scrlist"></div>
       <div class="row"><button class="btn" id="scrid">Identify screens</button><span id="scrmsg" class="sub" style="margin:0"></span></div>
     </div>
+    <div class="panel" style="margin-bottom:16px">
+      <h2>Sound to Dante (AES67)</h2>
+      <div class="sub">Sends a mix's sound (stereo, after its master fader and limiter) onto the network as an <b>AES67</b> stream, for example back to a Dante desk or amplifier. It goes out on the <b>Network adapter for AES67</b> chosen on the Inputs tab, and is announced the same way streams are listened for there. In <b>Dante Controller</b> the receiving device needs <b>AES67 Mode</b> on; the stream then appears in the routing grid as a transmitter under its name and can be patched like any other (it can take up to a minute to appear). The stream is timed by the PTP clock that Dante devices in AES67 mode share, so it needs at least one of them on the same network; without one the switcher says so here. If you hear clicks, raise the receiving device's latency in Dante Controller (2 ms or more). Each mix needs its own address. Leave the name empty to use the NDI name.</div>
+      <div class="cols" id="aout"></div>
+    </div>
     <div class="panel">
       <h2>Streaming (RTMP / SRT)</h2>
       <div class="sub">Sends a mix to YouTube, Twitch, Facebook or any RTMP / SRT server. The picture and sound are exactly what the mix sends out. ffmpeg does the encoding; <b>nvenc</b>, <b>qsv</b> and <b>amf</b> use the graphics card and leave the processor free. Changing a mix's resolution restarts its stream. The stream key is stored in the settings file on this PC and never shown again. A stream does not start by itself when the program starts.</div>
@@ -330,7 +335,7 @@ function fillDsk(m,s){
 function render(s){
   if(!s||!s.mixes)return;
   if(s.inputs.length!==NI||s.mixes.length!==NM){location.reload();return;}  // the switcher restarted with another layout
-  S=s; renderStream(s);
+  S=s; renderStream(s); renderAes(s);
   $('#conn').className='dot on'; const fs=s.mixes.map(mx=>`${mx.format.w}x${mx.format.h} @ ${(mx.format.fpsN/mx.format.fpsD).toFixed(2)}`);
   $('#fmt').textContent=fs.every(f=>f===fs[0])?fs[0]:NM<=2?fs.map((f,k)=>`M${k+1} ${f}`).join(' | '):'mixes in different formats';
   $('#gpuwarn').classList.toggle('hide',s.gpu!==false);
@@ -965,6 +970,38 @@ $('#dapply').onclick=()=>{
 // ---- streaming (RTMP / SRT in and out)
 function setText(el,t){if(el&&el.textContent!==t)el.textContent=t;}
 const STATE_TXT={idle:'Not streaming',starting:'Connecting...',live:'LIVE',waiting:'Waiting',error:'Problem'};
+// ---- AES67 out (a mix's sound to Dante)
+const aesKey={},aesMsg={};
+function buildAes(){
+  let h='';
+  for(const m of range(NM)) h+=`<div><h3>Mix ${m}</h3><div class="grid2">
+    <label>Name</label><input type="text" id="ao${m}name" maxlength="60">
+    <label>Multicast address</label><span><input type="text" id="ao${m}addr" style="width:140px"> port <input type="number" id="ao${m}port" min="1024" max="65534" step="2" style="width:80px"></span>
+  </div><div class="row"><button class="btn auto" id="ao${m}go">Start sending</button><button class="btn" id="ao${m}save">Save settings</button><span id="ao${m}st" class="sub" style="margin:0"></span></div></div>`;
+  $('#aout').innerHTML=h;
+  for(const m of range(NM)){
+    const body=()=>({name:$(`#ao${m}name`).value.trim(),address:$(`#ao${m}addr`).value.trim(),port:+$(`#ao${m}port`).value});
+    const send=async b=>{const r=await api(`mix/${m}/aes67`,b);aesKey[m]='';aesMsg[m]=r.error||'';render(r);};
+    $(`#ao${m}save`).onclick=()=>send(body());
+    $(`#ao${m}go`).onclick=()=>{const b=body();b.on=!S.mixes[m-1].aes67.on;send(b);};
+  }
+}
+function renderAes(s){
+  const ae=document.activeElement,editing=!!(ae&&$('#aout').contains(ae)&&ae.matches('input'));
+  for(const mx of s.mixes){
+    const m=mx.id,a=mx.aes67; if(!a||!$(`#ao${m}go`))continue;
+    const k=JSON.stringify([a.name,a.sendName,a.address,a.port]);
+    if(k!==aesKey[m]&&!editing){aesKey[m]=k;
+      $(`#ao${m}name`).value=a.name;$(`#ao${m}name`).placeholder=a.sendName;$(`#ao${m}addr`).value=a.address;$(`#ao${m}port`).value=a.port;}
+    setText($(`#ao${m}go`),a.on?'Stop sending':'Start sending');$(`#ao${m}go`).classList.toggle('auto',!a.on);$(`#ao${m}go`).classList.toggle('cut',a.on);
+    let t='',warn=false;
+    if(!a.on)t='Not sending';
+    else if(a.state==='live'){t=`Sending "${a.sendName}" to ${a.address}:${a.port} from ${a.ip}`+(a.ptp?` - PTP clock ${a.gm}`:'');if(a.error){t+=' - '+a.error;warn=true;}}
+    else{t='Waiting'+(a.error?' - '+a.error:'');warn=true;}
+    if(aesMsg[m]){t=aesMsg[m];warn=true;}
+    setText($(`#ao${m}st`),t);$(`#ao${m}st`).style.color=warn?'#ff9f43':'';
+  }
+}
 function buildStream(){
   let h='';
   for(const m of range(NM)) h+=`<div><h3>Mix ${m}</h3><div class="grid2">
@@ -1081,7 +1118,7 @@ async function boot(){
   let s=null;
   while(!s){try{s=await api('state');}catch(e){offline();await new Promise(r=>setTimeout(r,1500));}}
   NI=s.inputs.length;NM=s.mixes.length;
-  buildMixes();buildInputs();buildConsole();buildOutput();buildStream();buildLayout(s);
+  buildMixes();buildInputs();buildConsole();buildOutput();buildStream();buildAes();buildLayout(s);
   for(const m of range(NM)){const b=document.createElement('button');b.className='btn';b.id='lt'+m;b.innerHTML=`Mix ${m}<small>Hidden</small>`;
     b.onclick=()=>ltToggle(m);$('#ltbtns').appendChild(b);}
   render(s);loadGraphics();

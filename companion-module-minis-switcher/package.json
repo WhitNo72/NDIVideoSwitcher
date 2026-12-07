@@ -1,6 +1,6 @@
 {
   "name": "minis-switcher",
-  "version": "3.3.1",
+  "version": "3.4.0",
   "type": "module",
   "main": "main.js",
   "license": "MIT",

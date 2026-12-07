@@ -284,6 +284,15 @@ static int runSwitcher(SwitcherConfig& cfg, const AppSettings& app, int port, bo
         res.status = ok ? 200 : 400;
         res.set_content(s.dump(), "application/json");
       });
+      // POST /api/mix/{n}/aes67  {"on":true|false|"toggle","name","address","port"}: the mix's sound as an AES67 stream
+      svr.Post(R"(/api/mix/(\d+)/aes67)", [&](const httplib::Request& req, httplib::Response& res) {
+        std::string err;
+        const bool ok = sw.setAes67Out(std::stoi(req.matches[1]), body(req), err);
+        json s = sw.state();
+        if (!err.empty()) s["error"] = err;
+        res.status = ok ? 200 : 400;
+        res.set_content(s.dump(), "application/json");
+      });
       // POST /api/input/{1..8}/rtmp  {"action":"start|stop","mode":"listen|pull","port","path","url","width","height","fps","audio"}
       svr.Post(R"(/api/input/(\d+)/rtmp)", [&](const httplib::Request& req, httplib::Response& res) {
         std::string err;

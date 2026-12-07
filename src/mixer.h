@@ -103,6 +103,9 @@ class Switcher {
   // "bitrateKbps", "audioKbps"}: any subset; settings are remembered. Each recording is a new file named after the
   // mix and the time it started.
   bool setRecord(int mix, const nlohmann::json& j, std::string& err);
+  // Send a mix's sound as an AES67 stream (to Dante). {"on":true|false|"toggle", "name" ("" = the NDI name),
+  // "address":"239.x.x.x", "port"}: any subset; saved, and started again when the program starts.
+  bool setAes67Out(int mix, const nlohmann::json& j, std::string& err);
   // RTMP / SRT into an input slot. {"action":"start"|"stop", "mode":"listen"|"pull", "port", "path", "url",
   // "width", "height", "fps", "audio"}.
   bool setRtmpIn(int slot, const nlohmann::json& j, std::string& err);
@@ -208,7 +211,15 @@ class Switcher {
     std::string recErr, recFile;
     Clock::time_point recStart;
     bool recResume = false;  // was recording when the mix was restarted: a new file is started
+    // AES67 out (guarded by aesMu)
+    std::mutex aesMu;
+    bool aesOn = false;
+    Aes67SendSettings aesCfg;  // name "" = the mix's NDI name
+    std::unique_ptr<Aes67Sender> aesTx;
   };
+  void applyAes67Out(int m);  // starts, restarts or stops mix m's (0-based) AES67 sender; caller holds its aesMu
+  std::string aesName(int m, const std::string& name);  // the name it is sent under
+  nlohmann::json aes67OutJson(int m);
 
   nlohmann::json streamJson(Mix& mx);
   nlohmann::json recordJson(Mix& mx);

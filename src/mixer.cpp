@@ -137,9 +137,11 @@ Switcher::Switcher(const SwitcherConfig& cfg)
     extPeakL[e] = 0.f;
     extPeakR[e] = 0.f;
   }
-  for (auto& mx : mixes_) {
+  for (int m = 0; m < kMaxMixes; m++) {
+    Mix& mx = mixes_[m];
     mx.recCfg.bitrateKbps = 12000;  // a file can afford far more than a stream
     mx.recCfg.audioKbps = 192;
+    mx.aesCfg.addr = aes67DefaultSendAddr(m + 1);
   }
   load();
   ffmpeg_ = locateFfmpeg(cfg_.ffmpegPath);
@@ -149,6 +151,10 @@ Switcher::Switcher(const SwitcherConfig& cfg)
 
 Switcher::~Switcher() {
   displays_.reset();  // the screen outputs read the mixes, so they stop first
+  for (auto& mx : mixes_) {  // AES67 senders too (they announce that their streams have gone)
+    std::lock_guard<std::mutex> l(mx.aesMu);
+    mx.aesTx.reset();
+  }
   stopPipeline();
 }
 
@@ -305,11 +311,95 @@ void Switcher::start() {
     std::lock_guard<std::mutex> l(extMu_);
     for (auto& x : ext_) openExt(x);
   }
+  for (int m = 0; m < nMixes; m++) {  // mixes sent as AES67
+    std::lock_guard<std::mutex> l(mixes_[m].aesMu);
+    applyAes67Out(m);
+  }
   // Mixes and the multiview on the screens of this PC
   displays_ = std::make_unique<DisplayManager>(
       [this](int m0) { return mixOutput(m0); }, [this](int m0) { return mixAudioTap(m0); },
       "http://127.0.0.1:" + std::to_string(cfg_.webPort) + "/multiview.html",
       (fs::current_path() / "multiview-browser").string(), displaysSaved_, [this] { save(); });
+}
+
+std::string Switcher::aesName(int m, const std::string& name) {
+  if (!name.empty()) return name;
+  std::lock_guard<std::mutex> l(fmtMu_);
+  return cfg_.ndiPrefix + " MIX " + std::to_string(m + 1);
+}
+
+void Switcher::applyAes67Out(int m) {
+  Mix& mx = mixes_[m];
+  if (!mx.aesOn) {
+    mx.aesTx.reset();
+    return;
+  }
+  if (!mx.aesTx) mx.aesTx = std::make_unique<Aes67Sender>([this, m] { return mixAudioTap(m); });
+  Aes67SendSettings s = mx.aesCfg;
+  s.name = aesName(m, s.name);
+  mx.aesTx->start(s);
+}
+
+bool Switcher::setAes67Out(int mix, const json& j, std::string& err) {
+  if (!validMix(mix)) {
+    err = "There is no mix " + std::to_string(mix) + ".";
+    return false;
+  }
+  const int m = mix - 1;
+  Mix& mx = mixes_[m];
+  Aes67SendSettings s;
+  bool on;
+  {
+    std::lock_guard<std::mutex> l(mx.aesMu);
+    s = mx.aesCfg;
+    on = mx.aesOn;
+  }
+  if (j.contains("name") && j["name"].is_string()) {
+    std::string n = j["name"].get<std::string>();
+    n.erase(0, n.find_first_not_of(" \t"));
+    n.erase(n.find_last_not_of(" \t") + 1);
+    s.name = n.substr(0, 60);
+  }
+  if (j.contains("address") && j["address"].is_string()) s.addr = j["address"].get<std::string>();
+  if (j.contains("port") && j["port"].is_number()) s.port = (int)std::lround(j["port"].get<double>());
+  if (j.contains("on")) {
+    if (j["on"].is_boolean()) on = j["on"].get<bool>();
+    else if (j["on"].is_string() && j["on"].get<std::string>() == "toggle") on = !on;
+  }
+  Aes67SendSettings check = s;
+  check.name = aesName(m, s.name);
+  if (!aes67CheckSend(check, err)) return false;
+  for (int k = 0; k < nMixes; k++) {
+    if (k == m) continue;
+    std::lock_guard<std::mutex> l(mixes_[k].aesMu);
+    if (on && mixes_[k].aesOn && mixes_[k].aesCfg.addr == s.addr && mixes_[k].aesCfg.port == s.port) {
+      err = "Mix " + std::to_string(k + 1) + " already sends to " + s.addr + " port " + std::to_string(s.port) + ".";
+      return false;
+    }
+  }
+  {
+    std::lock_guard<std::mutex> l(mx.aesMu);
+    mx.aesCfg = s;
+    mx.aesOn = on;
+    applyAes67Out(m);
+  }
+  save();
+  return true;
+}
+
+json Switcher::aes67OutJson(int m) {
+  Mix& mx = mixes_[m];
+  Aes67SendSettings s;
+  bool on;
+  Aes67SendStatus st;
+  {
+    std::lock_guard<std::mutex> l(mx.aesMu);
+    s = mx.aesCfg;
+    on = mx.aesOn;
+    if (mx.aesTx) st = mx.aesTx->status();
+  }
+  return {{"on", on}, {"name", s.name}, {"sendName", aesName(m, s.name)}, {"address", s.addr}, {"port", s.port},
+          {"state", st.state}, {"error", st.error}, {"ip", st.ip}, {"ptp", st.ptp}, {"gm", st.gm}};
 }
 
 bool Switcher::setDisplay(const json& j, std::string& err) {
@@ -451,6 +541,11 @@ bool Switcher::setOutput(const json& j) {
     cfg_.ndiPrefix = n.ndiPrefix;
     cfg_.ndi = n.ndi;
   }
+  if (n.ndiPrefix != old.ndiPrefix)  // AES67 streams named after the NDI name follow it
+    for (int k = 0; k < nMixes; k++) {
+      std::lock_guard<std::mutex> l(mixes_[k].aesMu);
+      if (mixes_[k].aesCfg.name.empty()) applyAes67Out(k);
+    }
   bool ndiToggled = false;
   for (int k = 0; k < nMixes; k++)
     if (!changed[k] && n.ndi[k] != old.ndi[k]) {  // NDI on / off while the mix keeps running
@@ -1545,6 +1640,7 @@ json Switcher::state() {
   j["mixes"] = json::array();
   for (int m = 0; m < nMixes; m++) {
     Mix& mx = mixes_[m];
+    json aes = aes67OutJson(m);
     std::lock_guard<std::mutex> l(mx.m);
     j["mixes"].push_back(
         {{"id", m + 1}, {"ndiName", c.ndiPrefix + " MIX " + std::to_string(m + 1)},
@@ -1556,7 +1652,7 @@ json Switcher::state() {
          {"dsk", {{"input", mx.dskInput}, {"on", mx.dskOn}}},
          {"volume", mx.volume}, {"mute", mx.mute}, {"delayMs", mx.delayMs},
          {"cardUnderruns", mx.audio->underruns.load()}, {"stream", streamJson(mx)},
-         {"record", recordJson(mx)}, {"ndi", c.ndi[m]}});
+         {"record", recordJson(mx)}, {"ndi", c.ndi[m]}, {"aes67", aes}});
   }
   j["lt"] = lt_.get();
   return j;
@@ -1677,13 +1773,19 @@ void Switcher::save() {
   j["mixes"] = json::array();
   for (int k = 0; k < nM; k++) {
     Mix& m = mixes_[k];
+    json aes;
+    {
+      std::lock_guard<std::mutex> al(m.aesMu);
+      aes = {{"on", m.aesOn}, {"name", m.aesCfg.name}, {"address", m.aesCfg.addr}, {"port", m.aesCfg.port}};
+    }
     std::lock_guard<std::mutex> ml(m.m);
     std::lock_guard<std::mutex> sl(m.sm);
     j["mixes"].push_back({{"type", m.type == 0 ? "mix" : "wipe"}, {"durationMs", m.durMs}, {"volume", m.volume},
                           {"delayMs", m.delayMs}, {"stream", streamSettingsJson(m.streamCfg, true)},
                           {"record", {{"folder", m.recFolder}, {"format", m.recFormat},
                                       {"encoder", m.recCfg.encoder}, {"bitrateKbps", m.recCfg.bitrateKbps},
-                                      {"audioKbps", m.recCfg.audioKbps}}}});
+                                      {"audioKbps", m.recCfg.audioKbps}}},
+                          {"aes67", aes}});
   }
   j["lt"] = lt_.get();
   j["audioLatencyMs"] = audioLatencyMs_.load();
@@ -1785,6 +1887,21 @@ void Switcher::load() {
           mx.recCfg.encoder = r.value("encoder", mx.recCfg.encoder);
           mx.recCfg.bitrateKbps = std::clamp(r.value("bitrateKbps", mx.recCfg.bitrateKbps), 1000, 150000);
           mx.recCfg.audioKbps = std::clamp(r.value("audioKbps", mx.recCfg.audioKbps), 64, 320);
+        }
+        if (j["mixes"][i].contains("aes67") && j["mixes"][i]["aes67"].is_object()) {  // started by start()
+          const json& a = j["mixes"][i]["aes67"];
+          Mix& mx = mixes_[i];
+          Aes67SendSettings s = mx.aesCfg;
+          s.name = a.value("name", s.name);
+          s.addr = a.value("address", s.addr);
+          s.port = a.value("port", s.port);
+          Aes67SendSettings check = s;
+          if (check.name.empty()) check.name = "x";
+          std::string e;
+          if (aes67CheckSend(check, e)) {
+            mx.aesCfg = s;
+            mx.aesOn = a.value("on", false);
+          }
         }
       }
     if (j.contains("output") && j["output"].is_object()) {  // command-line values win over saved ones
