@@ -1174,7 +1174,7 @@ bool Switcher::setStreamOut(int m, const json& j, std::string& err) {
   return true;
 }
 
-// Videos\Mini Switcher of the signed-in user (UTF-8), or a "recordings" folder next to the settings.
+// Videos\EasySwitcher of the signed-in user (UTF-8), or a "recordings" folder next to the settings.
 static std::string defaultRecordFolder() {
   PWSTR p = nullptr;
   std::string out;
@@ -1183,7 +1183,7 @@ static std::string defaultRecordFolder() {
     if (n > 1) {
       out.resize((size_t)n - 1);
       WideCharToMultiByte(CP_UTF8, 0, p, -1, out.data(), n, nullptr, nullptr);
-      out += "\\Mini Switcher";
+      out += "\\EasySwitcher";
     }
   }
   if (p) CoTaskMemFree(p);

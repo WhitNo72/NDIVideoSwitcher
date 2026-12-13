@@ -1,8 +1,8 @@
 .vs/*
 build/*
-companion-module-minis-switcher/node_modules/*
-companion-module-minis-switcher/pkg/*
-companion-module-minis-switcher/minis-switcher-*.tgz
+companion-module-easyswitcher/node_modules/*
+companion-module-easyswitcher/pkg/*
+companion-module-easyswitcher/easyswitcher-*.tgz
 build-release/*
 dist/*
 ffmpeg.exe

@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag of the Gitea release to copy (e.g. V3.4.0)
+        description: Tag of the Gitea release to copy (e.g. v2.0.0)
         required: true
 
 jobs:

@@ -201,7 +201,8 @@ std::wstring localUrl(const std::string& page = "") {
 // Start when I sign in: HKCU\Software\Microsoft\Windows\CurrentVersion\Run
 
 const wchar_t* kRunKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-const wchar_t* kRunValue = L"Mini Switcher";
+const wchar_t* kRunValue = L"EasySwitcher";
+const wchar_t* kOldRunValue = L"Mini Switcher";  // the program's name before 2.0.0
 
 bool autostartOn() {
   wchar_t buf[4096];
@@ -219,6 +220,16 @@ bool setAutostart(bool on) {
   const std::wstring& c = info.autostartCommand;
   return RegSetKeyValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, REG_SZ, c.c_str(),
                          (DWORD)((c.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+}
+
+// Moves a sign-in entry made under the old name to the new one, if it starts this copy of the program.
+void migrateAutostart() {
+  wchar_t buf[4096];
+  DWORD size = sizeof buf;
+  if (RegGetValueW(HKEY_CURRENT_USER, kRunKey, kOldRunValue, RRF_RT_REG_SZ, nullptr, buf, &size) != ERROR_SUCCESS ||
+      _wcsicmp(buf, info.autostartCommand.c_str()) != 0)
+    return;
+  if (setAutostart(true)) RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kOldRunValue);
 }
 
 // True if nothing else is listening on this port.
@@ -403,8 +414,8 @@ void createControls(HWND w) {
   make(w, L"STATIC", L"", SS_LEFT | SS_NOPREFIX, ID_PORT_NOTE);
   make(w, L"BUTTON", L"Allow control from other devices on the network (Companion, tablets, other PCs)",
        WS_TABSTOP | BS_AUTOCHECKBOX, ID_REMOTE);
-  make(w, L"BUTTON", L"Open the control page when Mini Switcher starts", WS_TABSTOP | BS_AUTOCHECKBOX, ID_OPENBROWSER);
-  make(w, L"BUTTON", L"Start Mini Switcher when I sign in to Windows (in the notification area)",
+  make(w, L"BUTTON", L"Open the control page when EasySwitcher starts", WS_TABSTOP | BS_AUTOCHECKBOX, ID_OPENBROWSER);
+  make(w, L"BUTTON", L"Start EasySwitcher when I sign in to Windows (in the notification area)",
        WS_TABSTOP | BS_AUTOCHECKBOX, ID_AUTOSTART);
   make(w, L"STATIC", L"DeckLink pre-roll", SS_LEFT, ID_PREROLL_LBL);
   make(w, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, ID_PREROLL);
@@ -475,14 +486,14 @@ void fillSettings() {
   EnableWindow(item(ID_FFMPEG), !info.ffmpegFromCli);
   EnableWindow(item(ID_FFMPEG_BROWSE), !info.ffmpegFromCli);
   setText(ID_FFMPEG_NOTE, info.ffmpegFromCli ? L"Set with --ffmpeg on the command line."
-                                             : L"Leave empty to use the ffmpeg.exe that comes with Mini Switcher.");
+                                             : L"Leave empty to use the ffmpeg.exe that comes with EasySwitcher.");
   setDirty(false);
   updateSaveNote();
   loading = false;
 }
 
 void message(const std::wstring& text, UINT flags = MB_ICONWARNING) {
-  MessageBoxW(hwndMain.load(), text.c_str(), L"Mini Switcher", MB_OK | flags);
+  MessageBoxW(hwndMain.load(), text.c_str(), L"EasySwitcher", MB_OK | flags);
 }
 
 void askStop(bool restart) {
@@ -526,7 +537,7 @@ void saveSettings() {
   }
   const bool wantAuto = checked(ID_AUTOSTART);
   if (wantAuto != autostartOn() && !setAutostart(wantAuto))
-    message(L"Windows did not allow the change to \"Start Mini Switcher when I sign in\".");
+    message(L"Windows did not allow the change to \"Start EasySwitcher when I sign in\".");
 
   std::string err;
   if (!s.save(info.appFile, err)) {
@@ -543,7 +554,7 @@ void saveSettings() {
         : L"The new settings are used when the switcher restarts.\n\nRestart now? Outputs, streams and recordings "
           L"stop for a few seconds, and open control pages reconnect by themselves" +
               std::wstring(port != info.running.port ? L" only if you open the new address." : L".");
-    if (MessageBoxW(hwndMain.load(), q.c_str(), L"Mini Switcher", MB_YESNO | MB_ICONQUESTION) == IDYES) askStop(true);
+    if (MessageBoxW(hwndMain.load(), q.c_str(), L"EasySwitcher", MB_YESNO | MB_ICONQUESTION) == IDYES) askStop(true);
   }
 }
 
@@ -596,13 +607,13 @@ void trayUpdate(DWORD op, const wchar_t* balloon = nullptr) {
   std::wstring tip;
   {
     std::lock_guard<std::mutex> l(stMu);
-    tip = L"Mini Switcher: " + wide(statusText);
+    tip = L"EasySwitcher: " + wide(statusText);
   }
   if (status == Status::Running) tip += L" (port " + std::to_wstring(info.running.port) + L")";
   wcsncpy_s(nd.szTip, tip.c_str(), _TRUNCATE);
   if (balloon) {
     nd.uFlags |= NIF_INFO;
-    wcsncpy_s(nd.szInfoTitle, L"Mini Switcher", _TRUNCATE);
+    wcsncpy_s(nd.szInfoTitle, L"EasySwitcher", _TRUNCATE);
     wcsncpy_s(nd.szInfo, balloon, _TRUNCATE);
     nd.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON;
     nd.hBalloonIcon = iconBig;
@@ -638,7 +649,7 @@ void hideWindow() {
   visible = false;
   if (!trayHintShown) {
     trayHintShown = true;
-    trayUpdate(NIM_MODIFY, L"Mini Switcher is still running. Click its icon here to open it, or right-click it to quit.");
+    trayUpdate(NIM_MODIFY, L"EasySwitcher is still running. Click its icon here to open it, or right-click it to quit.");
   }
 }
 
@@ -646,7 +657,7 @@ void trayMenu() {
   HWND w = hwndMain.load();
   HMENU m = CreatePopupMenu();
   const bool running = status == Status::Running;
-  AppendMenuW(m, MF_STRING, ID_MENU_SHOW, L"Show Mini Switcher");
+  AppendMenuW(m, MF_STRING, ID_MENU_SHOW, L"Show EasySwitcher");
   AppendMenuW(m, MF_STRING | (running ? 0 : MF_GRAYED), ID_MENU_OPEN, L"Open control page");
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(m, MF_STRING | (stopping ? MF_GRAYED : 0), ID_MENU_RESTART, L"Restart switcher");
@@ -663,12 +674,12 @@ void trayMenu() {
 
 bool confirm(const wchar_t* text) {
   if (!visible) showWindow();
-  return MessageBoxW(hwndMain.load(), text, L"Mini Switcher", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+  return MessageBoxW(hwndMain.load(), text, L"EasySwitcher", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
 }
 
 void confirmQuit() {
   if (stopping) return;
-  if (confirm(L"Quit Mini Switcher?\n\nAll outputs, streams and recordings stop, and the control page stops working."))
+  if (confirm(L"Quit EasySwitcher?\n\nAll outputs, streams and recordings stop, and the control page stops working."))
     askStop(false);
 }
 
@@ -877,7 +888,7 @@ void uiMain(std::promise<void>* ready) {
   RECT r{0, 0, MulDiv(640, sysDpi, 96), MulDiv(760, sysDpi, 96)};
   const DWORD style = WS_OVERLAPPEDWINDOW;
   AdjustWindowRectExForDpi(&r, style, FALSE, WS_EX_CONTROLPARENT, sysDpi);
-  HWND w = CreateWindowExW(WS_EX_CONTROLPARENT, info.windowClass.c_str(), L"Mini Switcher", style, CW_USEDEFAULT,
+  HWND w = CreateWindowExW(WS_EX_CONTROLPARENT, info.windowClass.c_str(), L"EasySwitcher", style, CW_USEDEFAULT,
                            CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, hi, nullptr);
   ready->set_value();
   if (!w) return;
@@ -944,6 +955,7 @@ void setLogFile(const fs::path& file) {
 
 void start(Info i) {
   info = std::move(i);
+  migrateAutostart();
   doneEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   std::promise<void> ready;
   auto done = ready.get_future();
@@ -969,7 +981,7 @@ void setAddress(const std::string& url) {
 void fatal(const std::string& text) {
   std::fprintf(stderr, "%s\n", text.c_str());
   setStatus(Status::Problem, "Stopped", text);
-  MessageBoxW(nullptr, wide(text).c_str(), L"Mini Switcher", MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
+  MessageBoxW(nullptr, wide(text).c_str(), L"EasySwitcher", MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
 }
 
 void openControlPage() { openUrl(localUrl()); }

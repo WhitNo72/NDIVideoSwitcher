@@ -143,7 +143,7 @@ LRESULT CALLBACK identProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
 void identifyScreens(const std::vector<MonitorInfo>& mons) {
   DpiScope dpi;
-  static const wchar_t* kCls = L"MinisIdentify";
+  static const wchar_t* kCls = L"EasySwitcherIdentify";
   WNDCLASSW wc{};
   wc.lpfnWndProc = identProc;
   wc.hInstance = GetModuleHandleW(nullptr);
@@ -412,14 +412,14 @@ class MixWindow {
 
   void run() {
     DpiScope dpi;
-    static const wchar_t* kCls = L"MinisScreenOut";
+    static const wchar_t* kCls = L"EasySwitcherScreenOut";
     WNDCLASSW wc{};
     wc.lpfnWndProc = proc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = kCls;
     wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
     RegisterClassW(&wc);  // fails harmlessly when already registered
-    const std::wstring title = L"Mini Switcher - Mix " + std::to_wstring(mix0_ + 1);
+    const std::wstring title = L"EasySwitcher - Mix " + std::to_wstring(mix0_ + 1);
     hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kCls, title.c_str(), WS_POPUP, mon_.x,
                             mon_.y, mon_.w, mon_.h, nullptr, nullptr, wc.hInstance, this);
     if (!hwnd_) {

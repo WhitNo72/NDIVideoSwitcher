@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
-project(minis_switcher LANGUAGES C CXX)
+project(easyswitcher LANGUAGES C CXX)
 
 if(NOT WIN32)
-  message(FATAL_ERROR "Mini Switcher targets Windows 10/11 (Direct3D 11 + DeckLink COM API).")
+  message(FATAL_ERROR "EasySwitcher targets Windows 10/11 (Direct3D 11 + DeckLink COM API).")
 endif()
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -32,8 +32,8 @@ if(MSVC)
 endif()
 
 # Link the C++ runtime into the exe, so the target PC does not need the "Visual C++ Redistributable".
-option(MINIS_STATIC_CRT "Link the C++ runtime statically" ON)
-if(MSVC AND MINIS_STATIC_CRT)
+option(EASYSWITCHER_STATIC_CRT "Link the C++ runtime statically" ON)
+if(MSVC AND EASYSWITCHER_STATIC_CRT)
   set_property(TARGET switcher PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
@@ -71,7 +71,7 @@ if(SPOUT_SDK_DIR)
   add_library(spout_dx STATIC ${SP_SRC})
   target_include_directories(spout_dx PUBLIC "${SP_DX}" "${SP_GL}")
   target_compile_definitions(spout_dx PRIVATE _CRT_SECURE_NO_WARNINGS)
-  if(MSVC AND MINIS_STATIC_CRT)
+  if(MSVC AND EASYSWITCHER_STATIC_CRT)
     set_property(TARGET spout_dx PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   endif()
   target_link_libraries(spout_dx PUBLIC d3d11 dxgi shlwapi version winmm)
@@ -145,5 +145,5 @@ if(FFMPEG_EXE)
 endif()
 install(FILES launch-multiview.bat README.md THIRD-PARTY.txt DESTINATION .)
 # The module's source only: not node_modules, nor the build output (pkg, *.tgz), which is attached to each release.
-install(DIRECTORY companion-module-minis-switcher DESTINATION .
+install(DIRECTORY companion-module-easyswitcher DESTINATION .
   PATTERN "node_modules" EXCLUDE PATTERN "pkg" EXCLUDE PATTERN "*.tgz" EXCLUDE)

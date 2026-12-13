@@ -149,7 +149,7 @@ void NdiReceiver::loop() {
         c.color_format = NDIlib_recv_color_format_BGRX_BGRA;  // BGRA when the sender has alpha
         c.bandwidth = NDIlib_recv_bandwidth_highest;
         c.allow_video_fields = false;
-        c.p_ndi_recv_name = "MiniS";
+        c.p_ndi_recv_name = "EasySwitcher";
         rx = NDIlib_recv_create_v3(&c);
       }
     }

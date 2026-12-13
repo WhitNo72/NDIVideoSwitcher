@@ -1,4 +1,4 @@
-# Mini Switcher
+# EasySwitcher
 
 A small NDI video switcher for Windows 11, in the spirit of the Vizrt Mini S, controlled from a web page or Bitfocus Companion.
 
@@ -9,7 +9,7 @@ A small NDI video switcher for Windows 11, in the spirit of the Vizrt Mini S, co
 - **Independent mixes**, each with:
   - program and preview, CUT, AUTO (dissolve or wipe) and fade to black;
   - its own resolution, frame rate and **Blackmagic DeckLink** card (with embedded audio);
-  - an **NDI output** (`MINIS MIX 1`, `MINIS MIX 2`, ...);
+  - an **NDI output** (`EASYSWITCHER MIX 1`, `EASYSWITCHER MIX 2`, ...);
   - optional **streaming** (YouTube, Facebook, any RTMP / SRT server) and **recording** to a file;
   - optionally shown full screen, with its sound, on a **screen plugged into the PC's graphics card** (HDMI, DisplayPort).
 - **Lower third**: a name-and-title strap, your own PNG graphics, or any video input. Each mix shows or hides it on its own.
@@ -38,23 +38,25 @@ A small NDI video switcher for Windows 11, in the spirit of the Vizrt Mini S, co
 
 ## Getting started
 
-1. Run the installer, or unzip the portable package and run `switcher.exe`. Leave the installer's **Allow Mini Switcher through Windows Firewall** box ticked. Without it, NDI and the web page do not work from other PCs. With the portable package, allow `switcher.exe` on private networks when Windows asks.
-2. Start **Mini Switcher**. Its window shows whether it is running and the address of the control page (see [The Mini Switcher window](#the-mini-switcher-window)).
-3. Press **Open control page**, or open **Mini Switcher controls (web)** from the Start menu. From another device, use the address the window shows, such as `http://192.168.1.20:8080`.
+1. Run the installer, or unzip the portable package and run `switcher.exe`. Leave the installer's **Allow EasySwitcher through Windows Firewall** box ticked. Without it, NDI and the web page do not work from other PCs. With the portable package, allow `switcher.exe` on private networks when Windows asks.
+2. Start **EasySwitcher**. Its window shows whether it is running and the address of the control page (see [The EasySwitcher window](#the-easyswitcher-window)).
+3. Press **Open control page**, or open **EasySwitcher controls (web)** from the Start menu. From another device, use the address the window shows, such as `http://192.168.1.20:8080`.
 
 The installer also adds a **Multiview** shortcut (see [Multiview](#multiview)). `ffmpeg.exe`, used for streaming, recording and stream inputs, is included.
 
-Settings and uploaded graphics are saved in `switcher.json` and a `graphics` folder. They go next to `switcher.exe` if that folder can be written to, otherwise to `%APPDATA%\MiniSwitcher` (as with the installer, which installs to Program Files). Settings are saved as you change them.
+Settings and uploaded graphics are saved in `switcher.json` and a `graphics` folder. They go next to `switcher.exe` if that folder can be written to, otherwise to `%APPDATA%\EasySwitcher` (as with the installer, which installs to Program Files). Settings are saved as you change them.
 
-### The Mini Switcher window
+**Updating from Mini Switcher?** EasySwitcher is the new name of Mini Switcher. Install it over the top: settings, graphics and the start-at-sign-in choice are brought along, and NDI outputs keep the names they had.
 
-Mini Switcher runs in a small window of its own, with an icon in the notification area (by the clock). There is no console window.
+### The EasySwitcher window
+
+EasySwitcher runs in a small window of its own, with an icon in the notification area (by the clock). There is no console window.
 
 - **At the top**: whether the switcher is running, the control page's address for other devices, and buttons to **Open control page**, **Open multiview** and **Copy address**.
 - **Closing the window** (✕) does not stop the switcher: it keeps running in the notification area. Click the icon to bring the window back, or right-click it to open the control page, restart or quit.
 - **Quit** stops the switcher, with every output, stream and recording. **Restart switcher** stops it and starts it again.
 - **Log** shows what the switcher is doing. It is also written to `switcher.log` in the settings folder (the previous run's is kept as `switcher.old.log`). **Open log file** opens it.
-- Starting Mini Switcher again while it is running brings its window forward instead of starting a second copy.
+- Starting EasySwitcher again while it is running brings its window forward instead of starting a second copy.
 
 **Settings** in the window are for things the switcher needs before it starts. Press **Save**; the switcher offers to restart when a change needs it.
 
@@ -62,10 +64,10 @@ Mini Switcher runs in a small window of its own, with an icon in the notificatio
 |---|---|---|
 | Web page port | 8080 | the port of the control page, the API and Companion. If another program already uses it, the window says so and the outputs keep running: choose another port and restart. Update Companion's connection and any bookmarks to the new port. |
 | Allow control from other devices on the network | on | off: the control page works only on this PC (`http://localhost:<port>`), and Companion must run on this PC too |
-| Open the control page when Mini Switcher starts | off | opens the control page in the default browser |
-| Start Mini Switcher when I sign in to Windows | off | starts it with only the notification-area icon showing when you sign in to Windows. Takes effect at once. |
+| Open the control page when EasySwitcher starts | off | opens the control page in the default browser |
+| Start EasySwitcher when I sign in to Windows | off | starts it with only the notification-area icon showing when you sign in to Windows. Takes effect at once. |
 | DeckLink pre-roll | 3 frames | frames queued on each DeckLink card, 2 to 6. Fewer means less delay; more is safer on a busy PC. |
-| ffmpeg.exe | empty | a different ffmpeg for streaming, recording and stream inputs. Leave it empty to use the one that comes with Mini Switcher. |
+| ffmpeg.exe | empty | a different ffmpeg for streaming, recording and stream inputs. Leave it empty to use the one that comes with EasySwitcher. |
 
 These settings are saved in `app.json` in the settings folder. **Open folder** opens it. A [command-line option](#command-line-options) for the same thing overrides the setting for that run, and the window shows it greyed out.
 
@@ -153,7 +155,7 @@ Each mix has its own format on the **Outputs** tab, changed while the program ru
 - **DeckLink card**: the card that drives it, or none. By default mix 1 uses card 0 and mix 2 card 1.
 - **NDI output**: on or off.
 
-For example, mix 1 can be 1080p29.97 on a DeckLink card for the main screen while mix 2 is 720p25 over NDI for a stream. **Copy Mix 1 format to the other mixes** covers the usual case of wanting them all the same. The **NDI output name** (default `MINIS`) names every mix's NDI source.
+For example, mix 1 can be 1080p29.97 on a DeckLink card for the main screen while mix 2 is 720p25 over NDI for a stream. **Copy Mix 1 format to the other mixes** covers the usual case of wanting them all the same. The **NDI output name** (default `EASYSWITCHER`) names every mix's NDI source.
 
 **Apply** restarts only the mixes whose settings changed, for about a second each. The other mixes keep running, inputs stay connected, and receivers pick restarted NDI sources up again by themselves. If the graphics card cannot manage a new size, that mix returns to its previous format and the reason is shown.
 
@@ -199,18 +201,18 @@ The **Screens on this PC** panel on the **Outputs** tab lists every connected sc
 
 Each mix can be recorded to a file from the **Recording** panel on the **Outputs** tab, or with the **REC** button on each mix on the Switcher tab (it turns red and shows the running time). The recording is exactly what the mix sends out, at its own resolution and frame rate. A mix can record and stream at the same time.
 
-- **Folder**: where the files go. Leave it empty to use `Videos\Mini Switcher`. The folder is created if needed.
+- **Folder**: where the files go. Leave it empty to use `Videos\EasySwitcher`. The folder is created if needed.
 - **File type**: `mp4` plays everywhere; `mov` and `mkv` are also offered. All three stay playable up to the last few seconds if the PC loses power; `mkv` is the safest.
 - **Encoder** and **bitrates**: as for streaming. The default of 12000 kbit/s video and 192 kbit/s audio suits 1080p; use more for 4K.
 
-Files are named after the NDI output name, the mix and the start time (for example `MINIS Mix 1 2026-12-05 18-11-54.mp4`) and are never overwritten. If a mix restarts because its format changed, the recording continues in a new file. A recording does not start by itself when the program starts.
+Files are named after the NDI output name, the mix and the start time (for example `EASYSWITCHER Mix 1 2026-12-05 18-11-54.mp4`) and are never overwritten. If a mix restarts because its format changed, the recording continues in a new file. A recording does not start by itself when the program starts.
 
 ### Sound to Dante (AES67)
 
 Each mix's sound can be sent back onto the network as an **AES67** stream, for example to a Dante desk, amplifier or stage box. Set it up in the **Sound to Dante (AES67)** panel on the **Outputs** tab and press **Start sending**. It keeps sending, and starts again by itself when the program starts, until you press **Stop sending**.
 
 - **What is sent**: the mix's sound after its master fader, lip-sync delay and limiter, as stereo 24-bit 48 kHz in 1 ms packets (the AES67 defaults that Dante uses).
-- **Name**: what the stream is called in Dante Controller. Leave it empty to use the NDI name (`MINIS MIX 1`).
+- **Name**: what the stream is called in Dante Controller. Leave it empty to use the NDI name (`EASYSWITCHER MIX 1`).
 - **Multicast address** and **port**: where the stream is sent. Each mix gets its own address, `239.69.200.1` for Mix 1, `239.69.200.2` for Mix 2 and so on, on port `5004`. Change them only if something else on the network already uses them.
 - **Adapter**: the stream goes out on the **Network adapter for AES67** chosen in the External audio inputs panel. On **Automatic** it uses the adapter to your main network (the one with a default gateway).
 
@@ -329,7 +331,7 @@ Add `?quality=low|normal|high` to the address (default `normal`; `low` for a slo
 
 ## Bitfocus Companion
 
-The module is in `companion-module-minis-switcher/`. It uses the module API 2.x and runs on **Companion 5.x** (Companion 4.3 or newer also accepts it). It follows the switcher's number of inputs and mixes by itself.
+The module is in `companion-module-easyswitcher/`. It uses the module API 2.x and runs on **Companion 5.x** (Companion 4.3 or newer also accepts it). It follows the switcher's number of inputs and mixes by itself.
 
 **Actions:** program, preview, CUT, AUTO, transition type and duration, fade to black, lower third show/hide, text, source and PNG graphic, downstream key, mix mute / volume / delay, input mute / fader / route, and output resolution / frame rate.
 **Feedbacks:** on program, on preview, transition running, fade to black, lower third shown, key on, mix muted, input muted, input audio route, input has signal.
@@ -339,27 +341,27 @@ Most dropdowns can be switched to an expression in Companion 5, for example to c
 
 ### Install from a package file
 
-1. Build the package (see below), or use a `minis-switcher-<version>.tgz` you were given.
+1. Build the package (see below), or use an `easyswitcher-<version>.tgz` you were given.
 2. In Companion, open the **Modules** page, choose **Import module package**, and select the `.tgz` file.
-3. In **Connections**, add a connection, search for **Mini Switcher**, and enter the IP address and port of the PC running the switcher (`127.0.0.1` and `8080` on the same PC). It turns green when the switcher answers.
+3. In **Connections**, add a connection, search for **EasySwitcher**, and enter the IP address and port of the PC running the switcher (`127.0.0.1` and `8080` on the same PC). It turns green when the switcher answers.
 4. On the **Buttons** page, open the **Presets** tab and drag buttons onto the grid: program and preview for each input; CUT, AUTO, FTB, LT, DSK, MUTE and a transition readout for each mix; and a mute button for every input.
 
 ### Build the package from source
 
-You need **Node.js 22.14 or newer**. Open a terminal in `companion-module-minis-switcher` and run:
+You need **Node.js 22.14 or newer**. Open a terminal in `companion-module-easyswitcher` and run:
 
 ```
 npm install
 npm run package
 ```
 
-`npm install` downloads the module library and the build tools. `npm run package` checks and bundles the module and writes `minis-switcher-<version>.tgz` in the same folder; the version comes from `package.json`, so change it there for a new release. The `.tgz` and the `pkg` folder it leaves behind are ignored by git. Build and import the package again whenever `main.js` changes.
+`npm install` downloads the module library and the build tools. `npm run package` checks and bundles the module and writes `easyswitcher-<version>.tgz` in the same folder; the version comes from `package.json`, so change it there for a new release. The `.tgz` and the `pkg` folder it leaves behind are ignored by git. Build and import the package again whenever `main.js` changes.
 
 ### Run as a developer module
 
 While changing the module, it is easier to run it straight from its folder, because Companion reloads it whenever the files change:
 
-1. Create a **developer folder**, for example `C:\companion-dev`, and copy the `companion-module-minis-switcher` folder **into it**, so that `C:\companion-dev\companion-module-minis-switcher\companion\manifest.json` exists. The developer folder must contain the module folder, not be it.
+1. Create a **developer folder**, for example `C:\companion-dev`, and copy the `companion-module-easyswitcher` folder **into it**, so that `C:\companion-dev\companion-module-easyswitcher\companion\manifest.json` exists. The developer folder must contain the module folder, not be it.
 2. In the module folder, run `npm install`. The module does not start without its `node_modules` folder.
 3. In the Companion **launcher window**, click the cog (Advanced Settings). Under **Developer**, press **Select**, choose the developer folder, and switch **Enable Developer Modules** on. Then launch the Companion GUI.
 4. Add the connection and presets as in steps 3 and 4 above.
@@ -372,21 +374,21 @@ If the module does not appear, open the Companion log with debug on. The usual c
 |---|---|---|
 | `--port N` | saved, else 8080 | web page and API port |
 | `--tray` | | start with only the notification-area icon, no window |
-| `--open` | | open the control page once started; if Mini Switcher is already running, open it there |
+| `--open` | | open the control page once started; if EasySwitcher is already running, open it there |
 | `--inputs N`, `--mixes N` | saved, else 8 and 2 | number of inputs (1-32) and mixes (1-8) for this run |
 | `--width N`, `--height N` | 1920 × 1080 | output size of every mix |
 | `--fps F` | 29.97 | frame rate of every mix: 23.976, 24, 25, 29.97, 30, 50, 59.94, 60 |
-| `--name PREFIX` | MINIS | NDI output name: `MINIS MIX 1`, `MINIS MIX 2`, ... |
+| `--name PREFIX` | EASYSWITCHER | NDI output name: `EASYSWITCHER MIX 1`, `EASYSWITCHER MIX 2`, ... |
 | `--decklink A,B,...` | 0,1 | DeckLink card for mix 1, 2, ...; `-1` = none (mixes 3 and up have none by default) |
 | `--decklink-preroll N` | saved, else 3 | frames queued on the card, 2-6 (lower = less delay) |
 | `--ffmpeg PATH` | saved, else next to the program, else the PATH | ffmpeg for streaming, recording and stream inputs |
 | `--font FILE`, `--font-bold FILE` | Segoe UI | lower-third fonts |
-| `--data DIR` | next to the program if writable, else `%APPDATA%\MiniSwitcher` | folder for `switcher.json` and graphics |
+| `--data DIR` | next to the program if writable, else `%APPDATA%\EasySwitcher` | folder for `switcher.json` and graphics |
 | `--config FILE` | switcher.json | settings file, in the data folder |
 | `--graphics DIR` | graphics | folder for PNG lower-third graphics |
 | `--web DIR` | web, next to the program | folder with the web page |
 
-Options that set formats (`--width`, `--height`, `--fps`, `--name`, `--decklink`) override the saved settings for that run. So do `--port`, `--decklink-preroll` and `--ffmpeg`, which are otherwise set in [the Mini Switcher window](#the-mini-switcher-window). `--data` also sets which copy is which: one copy runs per settings folder, so two copies with different `--data` folders (and ports) can run side by side.
+Options that set formats (`--width`, `--height`, `--fps`, `--name`, `--decklink`) override the saved settings for that run. So do `--port`, `--decklink-preroll` and `--ffmpeg`, which are otherwise set in [the EasySwitcher window](#the-easyswitcher-window). `--data` also sets which copy is which: one copy runs per settings folder, so two copies with different `--data` folders (and ports) can run side by side.
 
 ## REST API
 
@@ -416,7 +418,7 @@ All POST bodies are JSON, and every call returns the full state. Mixes are numbe
 | `POST /api/ext/{1..4}` | external audio input: `{"label","device","chans":"1-2"\|"3","gain","pan","mute","delayMs","route":{"1":"afv"},"follow":0..}` |
 | `GET /api/meters` | audio peaks: `{"inputs":[[l,r]...],"mixes":[[l,r,limiterDb]...]}`; poll about 10 times a second |
 | `POST /api/audio` | `{"latencyMs":40..500}`: input jitter buffer |
-| `POST /api/output` | `{"ndiPrefix":"MINIS","mixes":[{"width":1920,"height":1080,"fps":29.97,"decklink":0,"ndi":true}, ...]}`. Any subset; a `null` entry leaves that mix alone; flat `width` / `height` / `fps` apply to every mix. Only changed mixes restart; 400 with `outputError` in the state if one fails |
+| `POST /api/output` | `{"ndiPrefix":"EASYSWITCHER","mixes":[{"width":1920,"height":1080,"fps":29.97,"decklink":0,"ndi":true}, ...]}`. Any subset; a `null` entry leaves that mix alone; flat `width` / `height` / `fps` apply to every mix. Only changed mixes restart; 400 with `outputError` in the state if one fails |
 | `POST /api/network` | `{"adapter":"<id>"\|"","restrict":true\|false,"aes67Adapter":"<id>"\|"","sapAddress":"239.255.255.255","sapPort":9875}`, ids from `state.network.adapters`, `""` = every adapter. The NDI adapter applies at the next start (`state.network.restartNeeded`); the others at once. `state.network.aes67Ip` is `"-"` when the chosen AES67 adapter is not connected. An invalid SAP address or port is ignored |
 | `POST /api/layout` | `{"inputs":1..32,"mixes":1..8}`, used from the next start. `state.layout` has the numbers in use, the saved ones and `restartNeeded` |
 | `POST /api/display` | `{"id":"<id from state.displays.screens>","show":""\|"multiview"\|"mix:1".."mix:8","sound":"<id from state.displays.soundDevices>"\|""}`: what a screen of this PC shows, and where a mix's sound plays (leave `sound` out to keep it). Each screen in the state has `number`, `name`, `width`, `height`, `hz`, `primary`, `connected`, `show`, `status`, `sound`, `soundStatus` and `suggestedSound` |
@@ -452,9 +454,21 @@ build\Release\switcher.exe --port 8080 --fps 29.97 --decklink 0,1
 ### Making a release package
 
 ```
-powershell.exe -ExecutionPolicy Bypass -File "./package.ps1" -Version 3.2.0
+powershell.exe -ExecutionPolicy Bypass -File "./package.ps1"
 ```
 
-This builds the program and makes the installer and the portable package. They always include the Spout input (from `./Spout2-master`) and `ffmpeg.exe` (from `./ffmpeg.exe`), so streaming, recording and Spout work with nothing else to install. Use `-Spout` and `-Ffmpeg` to take them from somewhere else.
+This builds the program and makes the installer and the portable package. They include DeckLink output (from `./decklink_gen`), the Spout input (from `./Spout2-master`) and `ffmpeg.exe` (from `./ffmpeg.exe`), so streaming, recording and Spout work with nothing else to install. Use `-DeckLink`, `-Spout` and `-Ffmpeg` to take them from somewhere else.
+
+The files are `EasySwitcher-Setup-<version>.exe` and `EasySwitcher-portable-<version>.zip`, in `dist`.
 
 To build the Companion module package, see [Build the package from source](#build-the-package-from-source).
+
+### Release numbers
+
+Releases are numbered `MAJOR.MINOR.PATCH` and tagged `v<version>`, for example `v2.1.0`:
+
+- **MAJOR**: something an existing setup has to act on, such as a removed setting or a changed REST call.
+- **MINOR**: new features. Existing setups carry on as they are.
+- **PATCH**: fixes only.
+
+The program, the installer and the Companion module share one number, kept in `companion-module-easyswitcher/package.json`. For a new release, change it there, add a section to `CHANGELOG.md`, write `RELEASE_NOTES.md`, run `package.ps1` and `npm run package`, and attach the installer, the portable package and the module package to the release.

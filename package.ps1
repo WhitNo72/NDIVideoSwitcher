@@ -1,32 +1,38 @@
 <#
-  Builds Mini Switcher in Release and packages it:
+  Builds EasySwitcher in Release and packages it:
 
-    dist\MiniSwitcher\                       a complete, ready-to-run copy
-    dist\MiniSwitcher-portable.zip           that folder, zipped
-    dist\MiniSwitcher-Setup-<version>.exe    the installer (only if Inno Setup 6 or 7 is installed)
+    dist\EasySwitcher\                       a complete, ready-to-run copy
+    dist\EasySwitcher-portable-<version>.zip that folder, zipped
+    dist\EasySwitcher-Setup-<version>.exe    the installer (only if Inno Setup 6 or 7 is installed)
 
   Run it from an x64 developer shell: "x64 Native Tools Command Prompt for VS" (then type powershell), or
   a PowerShell window where you ran Launch-VsDevShell.ps1 -Arch amd64 -HostArch amd64.
 
   Examples:
     .\package.ps1
-    .\package.ps1 -DeckLink "C:/path/to/DeckLink SDK/Win/Include" -Version 0.2.0 -Clean
+    .\package.ps1 -DeckLink "C:/path/to/DeckLink SDK/Win/Include" -Clean
 
-  The Spout input is compiled in from .\Spout2-master and .\ffmpeg.exe is shipped next to switcher.exe
+  The version number is read from companion-module-easyswitcher\package.json (-Version overrides it).
+
+  DeckLink output is compiled in from .\decklink_gen (-DeckLink '' leaves it out), the Spout input from
+  .\Spout2-master, and .\ffmpeg.exe is shipped next to switcher.exe
   (use -Spout / -Ffmpeg to point somewhere else).
 #>
 param(
   [string]$Ndi = 'C:/Program Files/NDI/NDI 6 SDK',
-  [string]$DeckLink = '',
+  [string]$DeckLink = (Join-Path $PSScriptRoot 'decklink_gen'),
   [string]$Spout = (Join-Path $PSScriptRoot 'Spout2-master'),
   [string]$Ffmpeg = (Join-Path $PSScriptRoot 'ffmpeg.exe'),
-  [string]$Version = '0.1.0',
+  [string]$Version = '',
   [string]$Build = (Join-Path $PSScriptRoot 'build-release'),
   [string]$Out = (Join-Path $PSScriptRoot 'dist'),
   [switch]$Clean
 )
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
+
+# One version number for everything: the Companion module's package.json holds it.
+if (-not $Version) { $Version = (Get-Content 'companion-module-easyswitcher\package.json' -Raw | ConvertFrom-Json).version }
 
 if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') {
   throw 'This needs an x64 developer shell (a 64-bit build). Open "x64 Native Tools Command Prompt for VS", or run: & "C:\Program Files\Microsoft Visual Studio\18\Community\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64'
@@ -51,18 +57,24 @@ if ($Clean -and (Test-Path $Build)) { Remove-Item -Recurse -Force $Build }
 
 $cfg = @('-S', $PSScriptRoot, '-B', $Build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', "-DNDI_SDK_DIR=$Ndi",
          "-DSPOUT_SDK_DIR=$Spout", "-DFFMPEG_EXE=$Ffmpeg")
-if ($DeckLink) { $cfg += "-DDECKLINK_SDK_DIR=$DeckLink" }
+if ($DeckLink) {
+  if (-not (Test-Path $DeckLink)) { throw "The DeckLink SDK was not found at '$DeckLink'. Pass -DeckLink with its Win\Include folder, or -DeckLink '' to build without DeckLink output." }
+  $cfg += "-DDECKLINK_SDK_DIR=$((Resolve-Path $DeckLink).Path -replace '\\', '/')"
+} else {
+  $cfg += '-DDECKLINK_SDK_DIR='
+  Write-Host 'Building without DeckLink output.' -ForegroundColor Yellow
+}
 Write-Host '== Configuring' -ForegroundColor Cyan
 Run 'cmake' $cfg
 Write-Host '== Building' -ForegroundColor Cyan
 Run 'cmake' @('--build', $Build)
 
-$app = Join-Path $Out 'MiniSwitcher'
+$app = Join-Path $Out 'EasySwitcher'
 if (Test-Path $app) { Remove-Item -Recurse -Force $app }
 Write-Host "== Collecting files into $app" -ForegroundColor Cyan
 Run 'cmake' @('--install', $Build, '--prefix', $app)
 
-$zip = Join-Path $Out 'MiniSwitcher-portable.zip'
+$zip = Join-Path $Out "EasySwitcher-portable-$Version.zip"
 Write-Host "== Zipping to $zip" -ForegroundColor Cyan
 Compress-Archive -Path $app -DestinationPath $zip -Force
 
@@ -79,11 +91,11 @@ else {
 }
 if ($iscc) {
   Write-Host '== Building the installer' -ForegroundColor Cyan
-  Run $iscc @("/DAppVersion=$Version", "/DAppDir=$app", "/O$Out", (Join-Path $PSScriptRoot 'installer\MiniSwitcher.iss'))
+  Run $iscc @("/DAppVersion=$Version", "/DAppDir=$app", "/O$Out", (Join-Path $PSScriptRoot 'installer\EasySwitcher.iss'))
 } else {
   Write-Host 'Inno Setup (6 or 7) was not found, so no installer was built (the folder and the zip are done). Get it from https://jrsoftware.org/isinfo.php' -ForegroundColor Yellow
 }
 
 Write-Host ''
 Write-Host 'Done:' -ForegroundColor Green
-Get-ChildItem $Out | Where-Object { $_.Name -like 'MiniSwitcher*' } | ForEach-Object { Write-Host "  $($_.FullName)" }
+Get-ChildItem $Out | Where-Object { $_.Name -like 'EasySwitcher*' } | ForEach-Object { Write-Host "  $($_.FullName)" }

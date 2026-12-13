@@ -1,6 +1,6 @@
 import { InstanceBase, InstanceStatus, combineRgb } from '@companion-module/base'
 
-// Mini Switcher module for Companion 5.x (module API 2.x).
+// EasySwitcher module for Companion 5.x (module API 2.x).
 
 // The switcher's number of mixes and inputs (2 and 8 unless it says otherwise; it can have up to 8 and 32).
 // setCounts() changes them when the switcher reports others, and the actions, feedbacks, variables and presets

@@ -27,7 +27,7 @@
 struct SwitcherConfig {
   std::array<Format, kMaxMixes> fmt;  // output format of each mix
   std::string configPath = "switcher.json";
-  std::string ndiPrefix = "MINIS";  // outputs: "<prefix> MIX 1", "<prefix> MIX 2"
+  std::string ndiPrefix = "EASYSWITCHER";  // outputs: "<prefix> MIX 1", "<prefix> MIX 2"
   std::string fontPath = "C:/Windows/Fonts/segoeui.ttf";
   std::string fontBoldPath = "C:/Windows/Fonts/segoeuib.ttf";
   std::string graphicsDir = "graphics";
@@ -205,7 +205,7 @@ class Switcher {
     bool streamResume = false;  // was live when the mix was restarted for a format change
     // recording (guarded by sm)
     StreamSettings recCfg;          // encoder, bitrates; .file is set for each recording
-    std::string recFolder;          // "" = Videos\Mini Switcher
+    std::string recFolder;          // "" = Videos\EasySwitcher
     std::string recFormat = "mp4";  // mp4 | mov | mkv
     std::shared_ptr<StreamOut> rec;
     std::string recErr, recFile;

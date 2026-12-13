@@ -104,7 +104,7 @@ static void relaunch(const fs::path& startDir, bool tray) {
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
   } else {
-    MessageBoxW(nullptr, L"Mini Switcher could not start again. Start it from the Start menu.", L"Mini Switcher",
+    MessageBoxW(nullptr, L"EasySwitcher could not start again. Start it from the Start menu.", L"EasySwitcher",
                 MB_OK | MB_ICONERROR);
   }
 }
@@ -121,7 +121,7 @@ static const char* kUsage =
     "  --web DIR         web UI folder (default: the web folder next to switcher.exe)\n"
     "  --width N --height N   output size of EVERY mix (default 1920x1080; set each mix separately in the web UI)\n"
     "  --fps F           25, 29.97, 30, 50, 59.94, 60 (default 29.97)\n"
-    "  --name PREFIX     NDI output prefix (default MINIS) -> 'MINIS MIX 1', 'MINIS MIX 2'\n"
+    "  --name PREFIX     NDI output prefix (default EASYSWITCHER) -> 'EASYSWITCHER MIX 1', 'EASYSWITCHER MIX 2'\n"
     "  --decklink A,B,.. DeckLink device index for mix 1,2,...; -1 = off (default 0,1, the others off)\n"
     "  --ffmpeg PATH     ffmpeg.exe for RTMP/SRT in and out (default: the saved setting, else next to the\n"
     "                    program, else the PATH)\n"
@@ -131,7 +131,7 @@ static const char* kUsage =
     "  --graphics DIR    PNG lower-third graphics folder (default graphics)\n"
     "  --config FILE     settings file (default switcher.json, in the data folder)\n"
     "  --data DIR        folder for switcher.json, app.json and graphics (default: next to the exe if that is\n"
-    "                    writable, otherwise %APPDATA%\\MiniSwitcher)\n"
+    "                    writable, otherwise %APPDATA%\\EasySwitcher)\n"
     "\n"
     "The port, network access, pre-roll and ffmpeg are normally set in the program's window (saved in app.json).\n"
     "These options override them for one run.";
@@ -153,7 +153,7 @@ static fs::path exeDir() {
 static bool folderWritable(const fs::path& dir) {
   std::error_code ec;
   fs::create_directories(dir, ec);
-  const fs::path probe = dir / ".minis-write-test";
+  const fs::path probe = dir / ".easyswitcher-write-test";
   {
     std::ofstream f(probe);
     if (!f) return false;
@@ -163,11 +163,20 @@ static bool folderWritable(const fs::path& dir) {
 }
 
 // Where settings (switcher.json) and uploaded PNG graphics live: next to the exe when that folder is writable
-// (a portable copy), otherwise %APPDATA%\MiniSwitcher (an installed copy under Program Files).
+// (a portable copy), otherwise %APPDATA%\EasySwitcher (an installed copy under Program Files).
 static fs::path dataDir(const fs::path& exe) {
   if (folderWritable(exe)) return exe;
   const char* roaming = std::getenv("APPDATA");
-  return roaming ? fs::path(roaming) / "MiniSwitcher" : exe;
+  if (!roaming) return exe;
+  const fs::path dir = fs::path(roaming) / "EasySwitcher";
+  // Before 2.0.0 the program was called Mini Switcher: bring its settings along the first time.
+  const fs::path old = fs::path(roaming) / "MiniSwitcher";
+  std::error_code ec;
+  if (!fs::exists(dir, ec) && fs::exists(old, ec)) {
+    fs::rename(old, dir, ec);
+    if (ec) return old;  // in use, for example: keep using it rather than starting with empty settings
+  }
+  return dir;
 }
 
 // A name for this data folder, the same each time: one copy of the program runs per data folder.
@@ -456,7 +465,7 @@ static int runSwitcher(SwitcherConfig& cfg, const AppSettings& app, int port, bo
         hostui::setAddress(url);
         hostui::setStatus(hostui::Status::Running, "Running",
                           "Control page: " + url + (app.remote ? "" : "  (this PC only)") + "\n" + summary);
-        std::printf("Mini switcher running: http://localhost:%d  (%s)\n", port, url.c_str());
+        std::printf("EasySwitcher running: http://localhost:%d  (%s)\n", port, url.c_str());
         if (openPage) hostui::openControlPage();
         svr.listen_after_bind();
       }
@@ -514,13 +523,13 @@ int main(int argc, char** argv) {
       const bool help = a == "--help" || a == "-h" || a == "/?";
       const std::string text = (help ? std::string() : "Unknown option: " + a + "\n\n") + kUsage;
       std::wstring w(text.begin(), text.end());
-      MessageBoxW(nullptr, w.c_str(), L"Mini Switcher", MB_OK | (help ? MB_ICONINFORMATION : MB_ICONERROR));
+      MessageBoxW(nullptr, w.c_str(), L"EasySwitcher", MB_OK | (help ? MB_ICONINFORMATION : MB_ICONERROR));
       return help ? 0 : 1;
     }
   }
 
   // Where things live. The web UI is read from next to the exe; settings and uploaded graphics go to a writable
-  // folder (next to the exe for a portable copy, %APPDATA%\MiniSwitcher for an installed one), so the program
+  // folder (next to the exe for a portable copy, %APPDATA%\EasySwitcher for an installed one), so the program
   // works the same however it is started. Paths given on the command line are resolved against the folder it
   // was started from, before we move into the data folder.
   fs::path data;
@@ -541,16 +550,16 @@ int main(int argc, char** argv) {
 
   // One copy per data folder. Starting it again shows the copy that is already running.
   const std::wstring key = dataKey(data);
-  const std::wstring windowClass = L"MiniSwitcherHost." + key;
-  HANDLE instance = CreateMutexW(nullptr, TRUE, (L"Local\\MiniSwitcher." + key).c_str());
+  const std::wstring windowClass = L"EasySwitcherHost." + key;
+  HANDLE instance = CreateMutexW(nullptr, TRUE, (L"Local\\EasySwitcher." + key).c_str());
   if (instance && GetLastError() == ERROR_ALREADY_EXISTS) {
     if (!hostui::signalRunningCopy(windowClass, openPage))
-      MessageBoxW(nullptr, L"Mini Switcher is already running, or still closing. Try again in a moment.",
-                  L"Mini Switcher", MB_OK | MB_ICONINFORMATION);
+      MessageBoxW(nullptr, L"EasySwitcher is already running, or still closing. Try again in a moment.",
+                  L"EasySwitcher", MB_OK | MB_ICONINFORMATION);
     CloseHandle(instance);
     return 0;
   }
-  HANDLE running = CreateMutexW(nullptr, FALSE, L"MiniSwitcherRunning");  // lets the installer see that it runs
+  HANDLE running = CreateMutexW(nullptr, FALSE, L"EasySwitcherRunning");  // lets the installer see that it runs
 
   hostui::setLogFile(data / "switcher.log");
 

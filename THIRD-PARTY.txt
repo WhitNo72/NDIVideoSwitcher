@@ -1,4 +1,4 @@
-Mini Switcher - third-party components
+EasySwitcher - third-party components
 ======================================
 
 NDI(R) is a registered trademark of Vizrt NDI AB. https://ndi.video
@@ -24,7 +24,7 @@ Libraries compiled into switcher.exe:
   Spout2 SDK (Lynn Jarvis and contributors) ... BSD 2-clause
   https://github.com/leadedge/Spout2
 
-The Bitfocus Companion module in companion-module-minis-switcher uses the @companion-module/base library
+The Bitfocus Companion module in companion-module-easyswitcher uses the @companion-module/base library
 (MIT licence) from https://github.com/bitfocus/companion-module-base. Bitfocus and Companion are trademarks
 of Bitfocus AS.
 

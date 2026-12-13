@@ -1,18 +1,45 @@
 # Changelog
 
-All notable changes to Mini Switcher are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [semantic versioning](https://semver.org/).
+All notable changes to EasySwitcher are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [semantic versioning](https://semver.org/).
 
-## [3.4.1] - 2026-12-07
+EasySwitcher was called **Mini Switcher** before 2.0.0, and the entries below 2.0.0 use that name. Those releases were also renumbered when the name changed, so that the numbers follow semantic versioning:
+
+| Now | Published as |
+|---|---|
+| 1.8.1 | 3.4.1 |
+| 1.8.0 | 3.4.0 |
+| 1.7.1 | 3.3.1 |
+| 1.7.0 | 3.3.0 |
+| 1.6.0 | 3.2.0 |
+| 1.5.0 | 3.1.0 |
+| 1.4.0 | 3.0.1 |
+| 1.3.0 | 2.1.0 |
+| 1.2.0 | 2.0.1 |
+| 1.1.0 | 2.0.0 |
+| 1.0.0 | 1.0.0 |
+
+## [2.0.0] - 2026-12-13
+
+### Changed
+
+- **Mini Switcher is now EasySwitcher**: the program's window, web page, installer, shortcuts, firewall rule and Companion module have the new name. The program file is still `switcher.exe`, and the REST API is unchanged.
+- Settings move from `%APPDATA%\MiniSwitcher` to `%APPDATA%\EasySwitcher` at the first start, and the start-at-sign-in entry is renamed. Setup updates an existing Mini Switcher in place and replaces its shortcuts and firewall rule.
+- The default NDI output name is `EASYSWITCHER` (was `MINIS`). A name saved in existing settings is kept.
+- Recordings go to `Videos\EasySwitcher` when no folder is set (was `Videos\Mini Switcher`). Existing recordings are not moved.
+- The Companion module's id is `easyswitcher` (was `minis-switcher`, which is declared as its former id).
+- The portable package has its version in the file name.
+
+### Fixed
+
+- **DeckLink output is back in the release packages.** It was left out of the packages of 1.7.0 to 1.8.1 by mistake. `package.ps1` now includes it by default.
+
+## [1.8.1] - 2026-12-07
 
 ### Changed
 
 - **AES67 timing, steadier and lower latency.** The thread that follows the network's PTP clock now runs in Windows' "Pro Audio" scheduling class, like the AES67 send and receive threads already do, so the clock readings it takes from arriving packets are steadier. The AES67 sender now checks for packets to send every 0.5 ms instead of every 1 ms, so each 1 ms packet leaves within about 0.5 ms of its last sample rather than up to 1 ms late.
 
-### Other
-
-- Companion module version set to 3.4.1. The module itself is unchanged.
-
-## [3.4.0] - 2026-12-07
+## [1.8.0] - 2026-12-07
 
 ### Added
 
@@ -22,21 +49,13 @@ All notable changes to Mini Switcher are recorded here. The format follows [Keep
 
 - The switcher's own AES67 streams are left out of the AES67 input list.
 
-### Other
-
-- Companion module version set to 3.4.0. The module itself is unchanged.
-
-## [3.3.1] - 2026-12-07
+## [1.7.1] - 2026-12-07
 
 ### Added
 
 - **Announcements (SAP)** in the External audio inputs panel: the address and port where AES67 stream announcements are listened for, `239.255.255.255` port `9875` by default (what Dante uses). For AES67 gear that announces elsewhere, such as `224.2.127.254`. It applies at once and is saved with the network settings. **Default** puts it back. Also `sapAddress` / `sapPort` in `POST /api/network`.
 
-### Other
-
-- Companion module version set to 3.3.1. The module itself is unchanged.
-
-## [3.3.0] - 2026-12-07
+## [1.7.0] - 2026-12-07
 
 ### Added
 
@@ -51,11 +70,7 @@ All notable changes to Mini Switcher are recorded here. The format follows [Keep
 - The control page's address shown for other devices prefers the adapter with a default gateway, rather than a virtual or unconnected one.
 - The Start menu's **Mini Switcher controls (web)** follows the port set in the window and starts Mini Switcher if needed. Setup asks for Mini Switcher to be closed before updating it, and uninstalling removes the sign-in entry.
 
-### Other
-
-- Companion module version set to 3.3.0. The module itself is unchanged.
-
-## [3.2.0] - 2026-12-07
+## [1.6.0] - 2026-12-07
 
 ### Added
 
@@ -72,11 +87,7 @@ All notable changes to Mini Switcher are recorded here. The format follows [Keep
 
 - The multiview no longer needs `launch-multiview.bat` on the switcher PC: choose **Multiview** for a screen instead. The batch file is still there for other PCs.
 
-### Other
-
-- Companion module version set to 3.2.0. The module itself is unchanged.
-
-## [3.1.0] - 2026-12-07
+## [1.5.0] - 2026-12-07
 
 ### Changed
 
@@ -94,19 +105,11 @@ All notable changes to Mini Switcher are recorded here. The format follows [Keep
 - `GET /api/graphic?name=file.png` returns an uploaded PNG graphic (used by the preview).
 - README: how to build and package the Companion module from source (`npm run package`) and import it into Companion.
 
-### Other
-
-- Companion module version set to 3.1.0. The module itself is unchanged.
-
-## [3.0.1] - 2026-12-07
+## [1.4.0] - 2026-12-07
 
 ### Added
 
-- **AES67 audio input**: the external audio strips can receive AES67 streams straight from the network, so a Dante desk with AES67 turned on needs no Dante Virtual Soundcard.
-  - Streams are found from their SAP announcements and listed with the sound devices as `AES67: <name>`. L16 and L24 audio, any rate, up to 64 channels.
-  - Received on every network adapter. Lost packets are filled with silence to keep the timing. Clock drift is absorbed by the input buffer, so the PTP clock is not needed.
-  - A strip reconnects by itself, and follows a stream by name if the sender restarts at a new address.
-  - **Network adapter for AES67** (Inputs → External audio inputs): receive only on the Dante network's adapter, separately from the NDI adapter. Applies at once. API: `"aes67Adapter"` in `POST /api/network`.
+- **Network adapter for AES67** (Inputs → External audio inputs): receive only on the Dante network's adapter, separately from the NDI adapter. Applies at once. API: `"aes67Adapter"` in `POST /api/network`.
 - **Adjustable number of inputs and mixes**: up to 32 inputs and 8 mixes, still 8 and 2 by default.
   - Set on the Outputs tab (**Inputs and mixes**), in `switcher.json` (`"layout"`), or for one run with `--inputs` / `--mixes`. A change takes effect at the next start, and **Restart now** applies it straight away.
   - The web page, the multiview (which arranges its tiles to fit) and the Companion module follow the numbers by themselves.
@@ -114,7 +117,16 @@ All notable changes to Mini Switcher are recorded here. The format follows [Keep
   - API: `POST /api/layout`; `layout` in `GET /api/state`.
 - Release packages include `ffmpeg.exe` and are built with the Spout input.
 
-## [2.0.1] - 2026-12-05
+## [1.3.0] - 2026-12-07
+
+### Added
+
+- **AES67 audio input**: the external audio strips can receive AES67 streams straight from the network, so a Dante desk with AES67 turned on needs no Dante Virtual Soundcard.
+  - Streams are found from their SAP announcements and listed with the sound devices as `AES67: <name>`. L16 and L24 audio, any rate, up to 64 channels.
+  - Received on every network adapter. Lost packets are filled with silence to keep the timing. Clock drift is absorbed by the input buffer, so the PTP clock is not needed.
+  - A strip reconnects by itself, and follows a stream by name if the sender restarts at a new address.
+
+## [1.2.0] - 2026-12-05
 
 ### Added
 
@@ -125,7 +137,7 @@ All notable changes to Mini Switcher are recorded here. The format follows [Keep
   - A **Restart now** button restarts the program with the same command line, to apply an adapter change.
   - API: `POST /api/network`, `POST /api/restart`; `network` in `GET /api/state`.
 
-## [2.0.0] - 2026-12-05
+## [1.1.0] - 2026-12-05
 
 ### Added
 
@@ -187,6 +199,15 @@ First release.
 - Multiview, web interface, REST API and a Bitfocus Companion module.
 - Windows installer built with `package.ps1`.
 
-[2.0.1]: ../../compare/V2.0.0...V2.0.1
-[2.0.0]: ../../compare/V1.0.0...V2.0.0
-[1.0.0]: ../../releases/tag/V1.0.0
+[2.0.0]: ../../compare/v1.8.1...v2.0.0
+[1.8.1]: ../../compare/v1.8.0...v1.8.1
+[1.8.0]: ../../compare/v1.7.1...v1.8.0
+[1.7.1]: ../../compare/v1.7.0...v1.7.1
+[1.7.0]: ../../compare/v1.6.0...v1.7.0
+[1.6.0]: ../../compare/v1.5.0...v1.6.0
+[1.5.0]: ../../compare/v1.4.0...v1.5.0
+[1.4.0]: ../../compare/v1.3.0...v1.4.0
+[1.3.0]: ../../compare/v1.2.0...v1.3.0
+[1.2.0]: ../../compare/v1.1.0...v1.2.0
+[1.1.0]: ../../compare/v1.0.0...v1.1.0
+[1.0.0]: ../../releases/tag/v1.0.0
