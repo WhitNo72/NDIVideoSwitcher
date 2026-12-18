@@ -143,6 +143,7 @@ Switcher::Switcher(const SwitcherConfig& cfg)
     mx.recCfg.audioKbps = 192;
     mx.aesCfg.addr = aes67DefaultSendAddr(m + 1);
   }
+  makeAvoip();
   load();
   ffmpeg_ = locateFfmpeg(cfg_.ffmpegPath);
   gpu_ = std::make_unique<Gpu>(cfg_.fmt);
@@ -156,6 +157,67 @@ Switcher::~Switcher() {
     mx.aesTx.reset();
   }
   stopPipeline();
+  avoip_.reset();
+}
+
+void Switcher::makeAvoip() {
+  AvoipHooks h;
+  h.video = [this](int i, FramePtr f) { slots_[i].rx.feedVideo(std::move(f)); };
+  h.audio = [this](int i, const float* s, int n, int ch) { slots_[i].rx.feedAudio(s, n, ch, kAudioRate); };
+  h.clear = [this](int i) { slots_[i].rx.clear(); };
+  h.takeOver = [this](int i) { stopSources(i); };
+  h.usedBy = [this](int i) { return sourceKind(i); };
+  h.label = [this](int i) { return slots_[i].label; };
+  h.sound = [this](int i, int delayMs, bool muted) {
+    slots_[i].delayMs = delayMs;
+    slots_[i].mute = muted;
+  };
+  h.save = [this] { save(); };
+  avoip_ = std::make_unique<Avoip>(cfg_.netIp, cfg_.version, std::move(h));
+}
+
+void Switcher::stopSources(int i) {
+  Slot& s = slots_[i];
+  std::unique_ptr<StreamIn> oldRtmp;
+  std::unique_ptr<SpoutReceiver> oldSp;
+  UsbParts oldUsb;
+  {
+    std::lock_guard<std::mutex> l(rtmpMu_);
+    oldRtmp = std::move(s.rtmpIn);
+    oldSp = std::move(s.spoutIn);
+    oldUsb = takeUsb(s);
+    s.rtmpWanted = false;
+    s.spoutWanted = false;
+  }
+  s.source.clear();
+  s.rx.connect("");
+}  // their threads are joined here, after the lock has gone
+
+std::string Switcher::sourceKind(int i) {
+  Slot& s = slots_[i];
+  if (!s.source.empty()) return "NDI";
+  std::lock_guard<std::mutex> l(rtmpMu_);
+  return s.rtmpIn ? "an RTMP / SRT stream" : s.spoutIn ? "Spout" : s.usbIn ? "a USB camera" : "";
+}
+
+bool Switcher::setAvoipIn(int slot, const json& j, std::string& err) {
+  if (slot < 1 || slot > nSlots) {
+    err = "No such input.";
+    return false;
+  }
+  return avoip_->setInput(slot - 1, j, err);
+}
+
+bool Switcher::setAvoipOut(int mix, const json& j, std::string& err) {
+  if (!validMix(mix)) {
+    err = "No such mix.";
+    return false;
+  }
+  return avoip_->setMix(mix - 1, j, err);
+}
+
+int Switcher::avoipApi(const std::string& method, const std::string& path, const std::string& body, std::string& reply) {
+  return avoip_->api(method, path, body, reply);
 }
 
 void Switcher::stopMix(int m) {
@@ -164,6 +226,8 @@ void Switcher::stopMix(int m) {
   card_[m].reset();  // stop the card callbacks first
   mx.tcv.notify_all();
   if (mx.th.joinable()) mx.th.join();
+  avoip_->mixStop(m);
+  if (gpu_) gpu_->setTap(m, nullptr);
   std::shared_ptr<NdiSender> snd;
   {
     std::lock_guard<std::mutex> l(mx.sm);
@@ -226,6 +290,7 @@ void Switcher::startMix(int m) {
     std::lock_guard<std::mutex> l(mx.sm);
     mx.sender = std::move(snd);
   }
+  if (gpu_) gpu_->setTap(m, avoip_->mixStart(m, f));
   mx.run = true;
   mx.th = std::thread([this, m] { mixLoop(m); });
   if (card >= 0) {
@@ -285,6 +350,8 @@ void Switcher::start() {
     finder_ = std::make_unique<NdiFinder>(extraIps_, ndiGroups_);
   }
   for (int i = 0; i < nSlots; i++) slots_[i].rx.connect(slots_[i].source);
+  for (int i = 0; i < nSlots; i++) avoip_->soundChanged(i, slots_[i].delayMs.load(), slots_[i].mute.load());
+  avoip_->start();
   startPipeline();
   for (int i = 0; i < nSlots; i++)  // RTMP inputs that were listening when the program last ran
     if (slots_[i].rtmpWanted) {
@@ -655,6 +722,7 @@ void Switcher::mixLoop(int m) {
     auto now = Clock::now();
     float dt = std::min(0.1f, std::chrono::duration<float>(now - last).count());
     last = now;
+    const int64_t tickNs = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
 
     // ---- snapshot control state, advance transitions and fades
     int pgm, pvw, type, dskIn, delayMs;
@@ -730,7 +798,7 @@ void Switcher::mixLoop(int m) {
     gp.ftb = ftbL;
 
     auto out = pool.acquire(W, H);  // recycled buffer; the GPU readback overwrites every pixel
-    if (!gpu_ || !gpu_->render(m, gp, *out)) {
+    if (!gpu_ || !gpu_->render(m, gp, *out, tickNs)) {
       std::fill(out->px.begin(), out->px.end(), (uint8_t)0);
       for (size_t i = 3; i < bytes; i += 4) out->px[i] = 255;  // black on GPU failure
     }
@@ -828,6 +896,7 @@ void Switcher::mixLoop(int m) {
       mx.peakR = std::max(pr, mx.peakR.load() * 0.9f);
       mx.grDb = 20.f * std::log10(std::max(minG, 1e-4f));
       if (snd) snd->sendAudio(L.data(), R.data(), n);
+      avoip_->mixAudio(m, L.data(), R.data(), n, tickNs);
       mx.audio->push(L.data(), R.data(), n);
       if (strm) strm->pushAudio(L.data(), R.data(), n);
       if (rec) rec->pushAudio(L.data(), R.data(), n);
@@ -1080,6 +1149,7 @@ bool Switcher::setInput(int slot, const json& j) {
     s.mute = v.is_string() ? !s.mute.load() : v.get<bool>();
   }
   if (j.contains("delayMs")) s.delayMs = std::clamp(j["delayMs"].get<int>(), 0, 500);
+  if (j.contains("mute") || j.contains("delayMs")) avoip_->soundChanged(slot - 1, s.delayMs.load(), s.mute.load());
   if (j.contains("chan")) {
     s.chan = chanFromName(j["chan"].get<std::string>());
     s.rx.setChanMode(s.chan.load());
@@ -1090,7 +1160,9 @@ bool Switcher::setInput(int slot, const json& j) {
       if (j["route"].contains(k)) s.route[m] = routeFromName(j["route"][k].get<std::string>());
     }
   if (j.contains("source")) {
-    s.source = j["source"].get<std::string>();
+    const std::string source = j["source"].get<std::string>();
+    if (!source.empty()) avoip_->release(slot - 1);
+    s.source = source;
     if (!s.source.empty()) {  // an NDI source replaces an RTMP input
       std::unique_ptr<StreamIn> old;
       std::unique_ptr<SpoutReceiver> oldSp;
@@ -1300,6 +1372,7 @@ bool Switcher::setRtmpIn(int slot, const json& j, std::string& err) {
   }
   Slot& s = slots_[slot - 1];
   const std::string action = jstr(j, "action", "");
+  if (action == "start") avoip_->release(slot - 1);  // EasyAVoIP lets go of the input first
   StreamInSettings cfg;
   std::unique_ptr<StreamIn> old;
   std::unique_ptr<SpoutReceiver> oldSp;
@@ -1348,6 +1421,7 @@ bool Switcher::setSpoutIn(int slot, const json& j, std::string& err) {
   }
   Slot& s = slots_[slot - 1];
   const std::string action = jstr(j, "action", "");
+  if (action == "start") avoip_->release(slot - 1);  // EasyAVoIP lets go of the input first
   SpoutSettings cfg;
   std::unique_ptr<SpoutReceiver> old;
   std::unique_ptr<StreamIn> oldRtmp;
@@ -1400,6 +1474,7 @@ bool Switcher::setUsbIn(int slot, const json& j, std::string& err) {
   }
   Slot& s = slots_[slot - 1];
   const std::string action = jstr(j, "action", "");
+  if (action == "start") avoip_->release(slot - 1);  // EasyAVoIP lets go of the input first
   UsbCamSettings cfg;
   std::string audId, audName;
   bool audioChanged = false, running = false;
@@ -1605,10 +1680,11 @@ json Switcher::state() {
            {"route", route}, {"underruns", st.under}, {"overruns", st.over},
            {"connected", slots_[i].rx.connected()}, {"alpha", f ? f->alpha : false},
            {"w", f ? f->w : 0}, {"h", f ? f->h : 0}, {"rtmp", rtmpJson(slots_[i])}, {"spout", spoutJson(slots_[i])},
-           {"usb", usbJson(slots_[i])}});
+           {"usb", usbJson(slots_[i])}, {"avoip", avoip_->inputJson(i)}});
     }
   }
   j["ffmpeg"] = {{"found", !ffmpeg_.empty()}, {"path", ffmpeg_}};
+  j["avoip"] = avoip_->stateJson();
   j["spout"] = {{"available", spoutAvailable()}, {"senders", spoutSenders()}};
   j["usbCameras"] = json::array();
   for (const auto& c : usbCameras()) {
@@ -1640,7 +1716,7 @@ json Switcher::state() {
   j["mixes"] = json::array();
   for (int m = 0; m < nMixes; m++) {
     Mix& mx = mixes_[m];
-    json aes = aes67OutJson(m);
+    json aes = aes67OutJson(m), avoip = avoip_->mixJson(m);
     std::lock_guard<std::mutex> l(mx.m);
     j["mixes"].push_back(
         {{"id", m + 1}, {"ndiName", c.ndiPrefix + " MIX " + std::to_string(m + 1)},
@@ -1652,7 +1728,7 @@ json Switcher::state() {
          {"dsk", {{"input", mx.dskInput}, {"on", mx.dskOn}}},
          {"volume", mx.volume}, {"mute", mx.mute}, {"delayMs", mx.delayMs},
          {"cardUnderruns", mx.audio->underruns.load()}, {"stream", streamJson(mx)},
-         {"record", recordJson(mx)}, {"ndi", c.ndi[m]}, {"aes67", aes}});
+         {"record", recordJson(mx)}, {"ndi", c.ndi[m]}, {"aes67", aes}, {"avoip", avoip}});
   }
   j["lt"] = lt_.get();
   return j;
@@ -1800,6 +1876,7 @@ void Switcher::save() {
                     {"sapAddress", sapAddr_}, {"sapPort", sapPort_}};
   }
   j["displays"] = displays_ ? displays_->saveJson() : displaysSaved_;
+  j["avoip"] = avoip_->saveJson();
   std::ofstream(cfg_.configPath) << j.dump(2);
 }
 
@@ -1955,6 +2032,7 @@ void Switcher::load() {
       netRestrict_ = j["network"].value("restrict", false);
     }
     if (j.contains("lt")) lt_.set(j["lt"]);
+    if (j.contains("avoip")) avoip_->load(j["avoip"]);
     if (j.contains("displays") && j["displays"].is_array()) displaysSaved_ = j["displays"];
     audioLatencyMs_ = std::clamp(j.value("audioLatencyMs", 60), 20, 500);
   } catch (const std::exception& e) {

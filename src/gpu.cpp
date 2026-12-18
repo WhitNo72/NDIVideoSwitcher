@@ -2,9 +2,12 @@
 
 #include <d3d11.h>
 #include <d3dcompiler.h>
+#include <dxgi1_2.h>
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -23,6 +26,7 @@ cbuffer CB : register(b0) {
   int hasKey; int hasLt; int keyAlpha; int ltKeyed;
   float4 aBg; float4 bBg;
   float aLod; float bLod; int aBlur; int bBlur;
+  int keyPremul; int ltPremul; int2 pad;
 };
 Texture2D tA : register(t0);
 Texture2D tB : register(t1);
@@ -89,12 +93,12 @@ float4 ps(VO i) : SV_Target {
   if (hasKey) {
     float4 k = fetch(tK, i.uv, kDst, kSrc);
     float a = inRect(i.uv, kDst) ? (keyAlpha ? k.a : 1.0) : 0.0;
-    c = lerp(c, k.rgb, a * keyLevel);
+    c = keyPremul ? c * (1.0 - a * keyLevel) + k.rgb * keyLevel : lerp(c, k.rgb, a * keyLevel);
   }
   if (hasLt) {
     float4 l = fetch(tL, i.uv, lDst, float4(0, 0, 1, 1));
     float la = inRect(i.uv, lDst) ? (ltKeyed ? l.a : 1.0) : 0.0;
-    c = lerp(c, l.rgb, la * ltAlpha);
+    c = ltPremul ? c * (1.0 - la * ltAlpha) + l.rgb * ltAlpha : lerp(c, l.rgb, la * ltAlpha);
   }
   c *= (1.0 - ftb);
   return float4(c, 1.0);
@@ -109,6 +113,7 @@ struct CB {
   float aBg[4], bBg[4];
   float aLod, bLod;
   int aBlur, bBlur;
+  int keyPremul, ltPremul, pad[2];
 };
 static_assert(sizeof(CB) % 16 == 0, "constant buffer must be 16-byte aligned");
 
@@ -167,6 +172,15 @@ struct Gpu::Impl {
   Tex lt[kMaxMixes];  // lower-third bitmap texture of each mix
   ComPtr<ID3D11Texture2D> rt[kMaxMixes], stage[kMaxMixes];
   ComPtr<ID3D11RenderTargetView> rtv[kMaxMixes];
+  struct Tap {  // textures shared with a tap's reader
+    std::shared_ptr<GpuTap> to;
+    ComPtr<ID3D11Texture2D> t[GpuTap::kPictures];
+    ComPtr<IDXGIKeyedMutex> km[GpuTap::kPictures];
+    int w = 0, h = 0;
+    bool failed = false;
+  } tap[kMaxMixes];
+  bool warp = false;
+  LUID luid{};
 
   explicit Impl(const std::array<Format, kMaxMixes>& f) {
     for (int i = 0; i < kMaxMixes; i++) fmt[i] = f[i];
@@ -190,6 +204,7 @@ struct Gpu::Impl {
                                    nullptr, 0, D3D11_SDK_VERSION, &dev, &fl, &ctx);
     if (FAILED(hr)) {
       std::fprintf(stderr, "[gpu] no hardware D3D11 device, falling back to WARP (slow)\n");
+      warp = true;
       hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
                              D3D11_SDK_VERSION, &dev, &fl, &ctx);
     }
@@ -197,6 +212,11 @@ struct Gpu::Impl {
       std::fprintf(stderr, "[gpu] D3D11 device creation failed (0x%08lx)\n", (unsigned long)hr);
       return false;
     }
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    DXGI_ADAPTER_DESC ad{};
+    if (SUCCEEDED(dev.As(&dxgi)) && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&ad)))
+      luid = ad.AdapterLuid;
     auto vsb = compile("vs", "vs_5_0");
     auto psb = compile("ps", "ps_5_0");
     if (!vsb || !psb) return false;
@@ -304,7 +324,81 @@ struct Gpu::Impl {
     return true;
   }
 
-  bool render(int mix, const GpuParams& p, Frame& out) {
+  void setTap(int mix, std::shared_ptr<GpuTap> to) {
+    if (mix < 0 || mix >= kMaxMixes) return;
+    std::lock_guard<std::mutex> lock(m);
+    tap[mix] = Tap();
+    tap[mix].to = std::move(to);
+  }
+
+  bool makeTap(Tap& t, int w, int h) {
+    static std::atomic<uint64_t> sets{0};
+    const uint64_t set = ++sets;
+    D3D11_TEXTURE2D_DESC d{};
+    d.Width = (UINT)w; d.Height = (UINT)h; d.MipLevels = 1; d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    d.SampleDesc.Count = 1;
+    d.Usage = D3D11_USAGE_DEFAULT;
+    d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+    d.MiscFlags = D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
+    HANDLE handles[GpuTap::kPictures] = {};
+    for (int i = 0; i < GpuTap::kPictures; i++) {
+      t.t[i].Reset();
+      t.km[i].Reset();
+      ComPtr<IDXGIResource> r;
+      if (warp || FAILED(dev->CreateTexture2D(&d, nullptr, &t.t[i])) || FAILED(t.t[i].As(&t.km[i])) ||
+          FAILED(t.t[i].As(&r)) || FAILED(r->GetSharedHandle(&handles[i])))
+        return false;
+    }
+    std::lock_guard<std::mutex> l(t.to->m_);
+    for (int i = 0; i < GpuTap::kPictures; i++) {
+      t.to->st_[i] = GpuTap::Free;
+      t.to->pic_[i] = {i, 0, handles[i], set, luid.HighPart, luid.LowPart};
+    }
+    t.w = w;
+    t.h = h;
+    return true;
+  }
+
+  // Copies the mix just drawn into a texture its tap can read, and sends the work to the graphics card at once.
+  void feedTap(int mix, int64_t tickNs) {
+    Tap& t = tap[mix];
+    if (!t.to || t.failed || !t.to->wanted) return;
+    if ((t.w != fmt[mix].w || t.h != fmt[mix].h) && !makeTap(t, fmt[mix].w, fmt[mix].h)) {
+      t.failed = true;
+      std::lock_guard<std::mutex> l(t.to->m_);
+      t.to->error_ = warp ? "This PC has no graphics card that EasyAVoIP outputs can use."
+                          : "The graphics card could not share the mix's pictures.";
+      return;
+    }
+    int i = -1;
+    {
+      std::lock_guard<std::mutex> l(t.to->m_);
+      for (int k = 0; k < GpuTap::kPictures && i < 0; k++)
+        if (t.to->st_[k] == GpuTap::Free) i = k;
+      for (int k = 0; k < GpuTap::kPictures && i < 0; k++)  // a picture nobody took in time
+        if (t.to->st_[k] == GpuTap::Ready) i = k;
+      if (i < 0) return;
+      t.to->st_[i] = GpuTap::Busy;
+    }
+    const bool got = t.km[i]->AcquireSync(0, 5) == S_OK;  // WAIT_TIMEOUT is not a failure code: compare with S_OK
+    if (got) {
+      ctx->CopyResource(t.t[i].Get(), rt[mix].Get());
+      t.km[i]->ReleaseSync(0);
+      ctx->Flush();
+    }
+    {
+      std::lock_guard<std::mutex> l(t.to->m_);
+      if (got)
+        for (auto& s : t.to->st_)
+          if (s == GpuTap::Ready) s = GpuTap::Free;  // only the newest counts
+      t.to->st_[i] = got ? GpuTap::Ready : GpuTap::Free;
+      t.to->pic_[i].ns = tickNs;
+    }
+    if (got) t.to->cv_.notify_one();
+  }
+
+  bool render(int mix, const GpuParams& p, Frame& out, int64_t tickNs) {
     if (!ok || mix < 0 || mix >= nMixes) return false;
     std::lock_guard<std::mutex> lock(m);
     const int W = fmt[mix].w, H = fmt[mix].h;
@@ -336,6 +430,7 @@ struct Gpu::Impl {
       k.fit = 2;
       bind(k, 2, c.kDst, c.kSrc, c.hasKey, nullptr, nullptr, nullptr);
       c.keyAlpha = (c.hasKey && p.key.f && p.key.f->alpha) ? 1 : 0;
+      c.keyPremul = (c.keyAlpha && p.key.f->premul) ? 1 : 0;
     }
     if (p.ltAlpha > 0.001f) {
       if (p.ltSrc.f && p.ltSrc.slot >= 1 && p.ltSrc.slot <= nSlots) {  // lower third supplied by a video input
@@ -344,6 +439,7 @@ struct Gpu::Impl {
           c.hasLt = 1;
           c.lDst[0] = 0; c.lDst[1] = 0; c.lDst[2] = 1; c.lDst[3] = 1;
           c.ltKeyed = p.ltSrc.f->alpha ? 1 : 0;  // no alpha: the picture is shown opaque
+          c.ltPremul = (c.ltKeyed && p.ltSrc.f->premul) ? 1 : 0;
           srv[3] = t.srv.Get();
         }
       } else if (p.lt && ensure(lt[mix], p.lt->w, p.lt->h, p.ltVer, p.lt->px.data())) {
@@ -376,6 +472,7 @@ struct Gpu::Impl {
     ctx->PSSetSamplers(0, 1, smp.GetAddressOf());
     ctx->PSSetShaderResources(0, 4, srv);
     ctx->Draw(3, 0);
+    feedTap(mix, tickNs);  // before the read-back below, which waits for the graphics card
 
     ctx->CopyResource(stage[mix].Get(), rt[mix].Get());
     if (FAILED(ctx->Map(stage[mix].Get(), 0, D3D11_MAP_READ, 0, &ms))) return false;
@@ -394,4 +491,29 @@ Gpu::Gpu(const std::array<Format, kMaxMixes>& fmt) : p_(new Impl(fmt)) {}
 Gpu::~Gpu() = default;
 bool Gpu::ok() const { return p_ && p_->ok; }
 bool Gpu::setFormat(int mix, const Format& fmt) { return p_->setFormat(mix, fmt); }
-bool Gpu::render(int mix, const GpuParams& p, Frame& out) { return p_->render(mix, p, out); }
+void Gpu::setTap(int mix, std::shared_ptr<GpuTap> tap) { p_->setTap(mix, std::move(tap)); }
+bool Gpu::render(int mix, const GpuParams& p, Frame& out, int64_t tickNs) { return p_->render(mix, p, out, tickNs); }
+
+bool GpuTap::take(Picture& p, int timeoutMs) {
+  std::unique_lock<std::mutex> l(m_);
+  int i = -1;
+  cv_.wait_for(l, std::chrono::milliseconds(timeoutMs), [&] {
+    for (int k = 0; k < kPictures; k++)
+      if (st_[k] == Ready) i = k;
+    return i >= 0;
+  });
+  if (i < 0) return false;
+  st_[i] = Busy;
+  p = pic_[i];
+  return true;
+}
+
+void GpuTap::done(const Picture& p) {
+  std::lock_guard<std::mutex> l(m_);
+  if (p.index >= 0 && pic_[p.index].set == p.set) st_[p.index] = Free;
+}
+
+std::string GpuTap::error() {
+  std::lock_guard<std::mutex> l(m_);
+  return error_;
+}

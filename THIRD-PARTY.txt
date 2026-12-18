@@ -14,6 +14,11 @@ licensed under the GNU General Public License version 3 (https://www.gnu.org/lic
 code is available from https://ffmpeg.org/download.html and the build page above. FFmpeg is a trademark of
 Fabrice Bellard.
 
+EasyAVoIP uses FFmpeg's libraries (avcodec-*.dll, avutil-*.dll, swresample-*.dll), which switcher.exe loads.
+They are unmodified, from the "gpl-shared" builds at https://github.com/BtbN/FFmpeg-Builds, include x265 and are
+licensed under the GNU General Public License version 3. Their source code is available from
+https://ffmpeg.org/download.html and the build page above.
+
 Libraries compiled into switcher.exe:
 
   cpp-httplib (Yuji Hirose) ........... MIT licence      https://github.com/yhirose/cpp-httplib

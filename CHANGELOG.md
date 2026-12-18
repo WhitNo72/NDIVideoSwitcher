@@ -18,6 +18,19 @@ EasySwitcher was called **Mini Switcher** before 2.0.0, and the entries below 2.
 | 1.1.0 | 2.0.0 |
 | 1.0.0 | 1.0.0 |
 
+## [2.1.0] - 2026-12-18
+
+### Added
+
+- **EasyAVoIP inputs**: any input can show an EasyAVoIP source from the network, with its sound and, if it has one, its alpha for keying. The graphics card decodes it, with no buffering. Also `POST /api/input/{n}/avoip`. Built with EasyAVOIP 0.1.3; decoders, encoders and controllers on the network should be 0.1.2 or newer.
+- **EasyAVoIP outputs**: every mix is offered as an EasyAVoIP source (H.265 with the mix's sound) for decoders and other switchers, encoded by the graphics card straight from the mix, and only while something is receiving it. On by default; switch it off, set its bitrate or use multicast in the new **EasyAVoIP** panel on the Outputs tab. Also `POST /api/mix/{m}/avoip`.
+- **Patching** tab: the EasyAVoIP controller, built in. Patches any EasyAVoIP source on the network to any decoder or switcher input. Also `/api/avoip/...`.
+- The packages include FFmpeg's libraries for this (about 125 MB before compression). `package.ps1` needs the EasyAVOIP repository next to this one (`-EasyAvoip` to take it from elsewhere, `-EasyAvoip ''` to leave it out).
+
+### Fixed
+
+- **No more repeating sound when a source disappears.** The last fraction of a second of any input (NDI, EasyAVoIP, a stream, a camera, an external audio input) was played over and over until the source came back. It now goes silent, and the underrun counter counts each dropout once.
+
 ## [2.0.0] - 2026-12-13
 
 ### Changed

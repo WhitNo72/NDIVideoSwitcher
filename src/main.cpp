@@ -218,6 +218,7 @@ static int runSwitcher(SwitcherConfig& cfg, const AppSettings& app, int port, bo
   int rc = 0;
   {
     cfg.webPort = port;
+    cfg.version = EASYSWITCHER_VERSION;
     Switcher sw(cfg);
     if (!sw.gpuOk()) {
       hostui::fatal("The Direct3D 11 compositor failed to start. The log has the details.");
@@ -321,6 +322,44 @@ static int runSwitcher(SwitcherConfig& cfg, const AppSettings& app, int port, bo
         res.status = ok ? 200 : 400;
         res.set_content(s.dump(), "application/json");
       });
+
+      // POST /api/input/{n}/avoip  {"action":"start|stop","senderId","sourceId","transport","alpha"}: EasyAVoIP
+      svr.Post(R"(/api/input/(\d+)/avoip)", [&](const httplib::Request& req, httplib::Response& res) {
+        std::string err;
+        const bool ok = sw.setAvoipIn(std::stoi(req.matches[1]), body(req), err);
+        json s = sw.state();
+        if (!err.empty()) s["error"] = err;
+        res.status = ok ? 200 : 400;
+        res.set_content(s.dump(), "application/json");
+      });
+      // POST /api/mix/{n}/avoip  {"on":true|false|"toggle","bitrateKbps","multicast"}: the mix as an EasyAVoIP source
+      svr.Post(R"(/api/mix/(\d+)/avoip)", [&](const httplib::Request& req, httplib::Response& res) {
+        std::string err;
+        const bool ok = sw.setAvoipOut(std::stoi(req.matches[1]), body(req), err);
+        json s = sw.state();
+        if (!err.empty()) s["error"] = err;
+        res.status = ok ? 200 : 400;
+        res.set_content(s.dump(), "application/json");
+      });
+      // /api/avoip/...: the Patching page, which patches every EasyAVoIP device on the network. A web page of another
+      // site cannot use it: changes need a method or a content type that browsers ask permission for first.
+      auto avoip = [&](const httplib::Request& req, httplib::Response& res) {
+        std::string out;
+        const std::string type = req.get_header_value("Content-Type");
+        if (req.method == "POST" && type.rfind("application/json", 0) != 0) {
+          res.status = 415;
+          out = R"({"error":{"code":"bad_request","message":"Send the body as application/json."}})";
+        } else {
+          res.status = sw.avoipApi(req.method, req.matches[1], req.body, out);
+        }
+        res.set_header("Cache-Control", "no-store");
+        res.set_content(out, "application/json");
+      };
+      svr.Get("/api/avoip/(.+)", avoip);
+      svr.Post("/api/avoip/(.+)", avoip);
+      svr.Put("/api/avoip/(.+)", avoip);
+      svr.Patch("/api/avoip/(.+)", avoip);
+      svr.Delete("/api/avoip/(.+)", avoip);
 
       // POST /api/mix/{1|2}/{preview|program|cut|auto|transition|ftb|lt|dsk|audio}
       svr.Post(R"(/api/mix/(\d+)/(\w+))", [&](const httplib::Request& req, httplib::Response& res) {

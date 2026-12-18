@@ -117,6 +117,27 @@ void NdiReceiver::feedVideo(FramePtr f) {
   lastMs_ = nowMs();
 }
 
+void NdiReceiver::feedAudio(const float* s, int n, int ch, int rate) {
+  if (n <= 0 || ch <= 0) return;
+  static thread_local std::vector<float> planar;  // as NDI gives it, so the channel choice works the same way
+  planar.resize((size_t)n * ch);
+  for (int c = 0; c < ch; c++)
+    for (int i = 0; i < n; i++) planar[(size_t)c * n + i] = s[(size_t)i * ch + c];
+  NDIlib_audio_frame_v2_t a;
+  a.sample_rate = rate;
+  a.no_channels = ch;
+  a.no_samples = n;
+  a.p_data = planar.data();
+  a.channel_stride_in_bytes = n * (int)sizeof(float);
+  pushAudio(audio_, a, chan_.load());
+}
+
+void NdiReceiver::clear() {
+  std::lock_guard<std::mutex> l(m_);
+  last_.reset();
+  lastMs_ = 0;
+}
+
 bool NdiReceiver::connected() {
   long long t = lastMs_;
   return t > 0 && nowMs() - t < 2000;

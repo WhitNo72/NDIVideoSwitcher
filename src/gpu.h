@@ -1,6 +1,12 @@
 #pragma once
 #include <array>
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
 #include <memory>
+#include <mutex>
+
+#include <string>
 
 #include "common.h"
 
@@ -27,6 +33,37 @@ struct GpuParams {
   float ftb = 0;  // fade to black 0..1
 };
 
+// Hands a mix's finished pictures to another Direct3D device on the same graphics card (the EasyAVoIP encoder) as
+// shared textures, so they never pass through main memory. The compositor fills a free texture; the reader takes the
+// newest and gives it back. A reader that is too slow misses pictures: they never queue up.
+class GpuTap {
+ public:
+  static constexpr int kPictures = 3;
+  std::atomic<bool> wanted{false};  // the reader wants pictures now; without it the tap costs nothing
+
+  struct Picture {
+    int index = -1;
+    int64_t ns = 0;         // when the mix's tick began (steady_clock)
+    void* handle = nullptr;  // shared texture, BGRA, keyed mutex with key 0 on both sides
+    uint64_t set = 0;       // changes when the textures are made anew
+    long adapterHigh = 0;   // the compositor's graphics card (LUID)
+    unsigned long adapterLow = 0;
+  };
+  // Waits for a picture newer than the last one taken. Give it back with done().
+  bool take(Picture& p, int timeoutMs);
+  void done(const Picture& p);
+  std::string error();  // why the compositor cannot hand over pictures, or ""
+
+ private:
+  friend class Gpu;
+  enum State { Free, Ready, Busy };
+  std::mutex m_;
+  std::condition_variable cv_;
+  State st_[kPictures] = {Free, Free, Free};
+  Picture pic_[kPictures];
+  std::string error_;
+};
+
 // Direct3D 11 compositor. Falls back to the WARP software rasteriser if no
 // hardware device is available. Thread-safe (calls are serialised).
 class Gpu {
@@ -36,8 +73,10 @@ class Gpu {
   bool ok() const;
   // Resize one mix's render target (the other mix keeps rendering). Restores the old size and returns false on failure.
   bool setFormat(int mix, const Format& fmt);
-  // `out` must already be sized w*h*4. Returns false on failure.
-  bool render(int mix, const GpuParams& p, Frame& out);
+  // Where a mix's pictures also go, before they are read back to main memory; null for nowhere.
+  void setTap(int mix, std::shared_ptr<GpuTap> tap);
+  // `out` must already be sized w*h*4. `tickNs` is passed on to the tap. Returns false on failure.
+  bool render(int mix, const GpuParams& p, Frame& out, int64_t tickNs = 0);
 
  private:
   struct Impl;

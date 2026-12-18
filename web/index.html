@@ -113,7 +113,7 @@ details.ltsty summary{cursor:pointer;color:var(--mut);margin:14px 0 8px;font-siz
 <body>
 <header>
   <h1>EasySwitcher</h1>
-  <nav><button id="t-mix" class="sel">Switcher</button><button id="t-aud">Audio</button><button id="t-in">Inputs</button><button id="t-out">Outputs</button><button id="t-gfx">Lower third</button></nav>
+  <nav><button id="t-mix" class="sel">Switcher</button><button id="t-aud">Audio</button><button id="t-in">Inputs</button><button id="t-out">Outputs</button><button id="t-pat">Patching</button><button id="t-gfx">Lower third</button></nav>
   <a class="btn sm" href="/multiview.html" target="_blank" style="text-decoration:none">Multiview</a>
   <span><span class="dot" id="conn"></span><span id="fmt">offline</span></span>
 </header>
@@ -133,9 +133,10 @@ details.ltsty summary{cursor:pointer;color:var(--mut);margin:14px 0 8px;font-siz
   <section id="inputs" class="hide">
     <div class="panel" style="margin-bottom:16px">
       <h2>Video inputs</h2>
-      <div class="sub">Choose where each input gets its picture (and sound): <b>NDI</b> from the network, a <b>USB camera</b> or capture device (webcam, HDMI-to-USB dongle, Cam Link; choose a sound device to go with it), an <b>RTMP / SRT</b> stream (an encoder such as OBS or a phone publishing to this PC, or a server to pull from), or <b>Spout</b> from another program on this PC (Resolume, TouchDesigner, OBS with the Spout plugin; picture only). Starting a camera, stream or Spout takes the input over from NDI, and choosing an NDI source again stops it. <b>Scaling</b> decides how a picture that is not 16:9 fills the frame. An input with alpha can be used as a downstream key or as the lower third. Settings are saved automatically.</div>
+      <div class="sub">Choose where each input gets its picture (and sound): <b>NDI</b> from the network, a <b>USB camera</b> or capture device (webcam, HDMI-to-USB dongle, Cam Link; choose a sound device to go with it), an <b>RTMP / SRT</b> stream (an encoder such as OBS or a phone publishing to this PC, or a server to pull from), <b>EasyAVoIP</b> (H.265 from an EasyAVoIP encoder or another switcher, with the least delay of the network sources; it can also be patched here from the <b>Patching</b> tab), or <b>Spout</b> from another program on this PC (Resolume, TouchDesigner, OBS with the Spout plugin; picture only). Starting a camera, stream, EasyAVoIP source or Spout takes the input over from NDI, and choosing an NDI source again stops it. <b>Scaling</b> decides how a picture that is not 16:9 fills the frame. An input with alpha can be used as a downstream key or as the lower third. Settings are saved automatically.</div>
       <div id="ffwarn2" class="sub" style="color:#ff9f43"></div>
       <div id="spwarn" class="sub" style="color:#ff9f43"></div>
+      <div id="evwarn" class="sub" style="color:#ff9f43"></div>
       <div class="icards" id="icards"></div>
     </div>
     <div class="panel" style="margin-bottom:16px">
@@ -171,6 +172,7 @@ details.ltsty summary{cursor:pointer;color:var(--mut);margin:14px 0 8px;font-siz
       <div class="row"><button class="btn auto" id="dapply">Apply</button><span id="dmsg" class="sub" style="margin:0"></span></div>
     </div>
   </section>
+  <section id="patching" class="hide"><iframe id="patchframe" title="EasyAVoIP patching" style="display:block;width:100%;height:calc(100vh - 90px);border:0"></iframe><div id="patchoff" class="warn hide">This build has no EasyAVoIP support. Rebuild with -DEASYAVOIP_DIR=&lt;the EasyAVOIP folder&gt; (see the README).</div></section>
   <section id="output" class="hide">
     <div class="panel" style="margin-bottom:16px">
       <h2>Inputs and mixes</h2>
@@ -195,6 +197,12 @@ details.ltsty summary{cursor:pointer;color:var(--mut);margin:14px 0 8px;font-siz
       <div class="sub">Show a mix or the multiview on a screen plugged into this PC's graphics card (HDMI, DisplayPort or DVI), for example a confidence monitor, a TV in the foyer or a projector. A mix is shown full screen at the screen's own refresh rate, with black bars if the shapes differ. The multiview opens full screen in Edge or Chrome. Your choices are remembered, also for a screen that is unplugged and plugged back in. To close an output on the screen itself, click it and press Alt+F4. A screen showing a mix can also play its sound: choose the screen's own HDMI / DisplayPort sound under <b>Sound</b> (it is chosen for you when Windows names it after the screen), or any other playback device.</div>
       <div id="scrlist" class="scrlist"></div>
       <div class="row"><button class="btn" id="scrid">Identify screens</button><span id="scrmsg" class="sub" style="margin:0"></span></div>
+    </div>
+    <div class="panel" style="margin-bottom:16px">
+      <h2>EasyAVoIP</h2>
+      <div class="sub">Offers each mix on the network as an <b>EasyAVoIP</b> source (H.265 video with the mix's sound), for EasyAVoIP decoders such as a Raspberry Pi behind a screen, and for other switchers. The graphics card encodes it straight from the mix, for the least delay. Choose where a mix is shown on the <b>Patching</b> tab. Nothing is encoded while nobody is watching, so it can stay on. <b>Multicast</b> sends one copy however many receivers are watching; it needs a network switch with IGMP snooping, and wired receivers.</div>
+      <div id="evoerr" class="sub" style="color:#ff9f43"></div>
+      <div class="cols" id="evout"></div>
     </div>
     <div class="panel" style="margin-bottom:16px">
       <h2>Sound to Dante (AES67)</h2>
@@ -335,7 +343,7 @@ function fillDsk(m,s){
 function render(s){
   if(!s||!s.mixes)return;
   if(s.inputs.length!==NI||s.mixes.length!==NM){location.reload();return;}  // the switcher restarted with another layout
-  S=s; renderStream(s); renderAes(s);
+  S=s; renderStream(s); renderAes(s); renderAvoip(s);
   $('#conn').className='dot on'; const fs=s.mixes.map(mx=>`${mx.format.w}x${mx.format.h} @ ${(mx.format.fpsN/mx.format.fpsD).toFixed(2)}`);
   $('#fmt').textContent=fs.every(f=>f===fs[0])?fs[0]:NM<=2?fs.map((f,k)=>`M${k+1} ${f}`).join(' | '):'mixes in different formats';
   $('#gpuwarn').classList.toggle('hide',s.gpu!==false);
@@ -376,7 +384,7 @@ function render(s){
 // ---- inputs: one card per input, with its source type (NDI / stream / Spout), source settings and scaling
 const NUM=(id,min,max,w)=>`<input type="number" id="${id}" min="${min}" max="${max}" style="width:${w}px">`;
 const FITS=[['fit','Fit (letterbox)'],['fill','Fill (crop)'],['stretch','Stretch'],['blur','Fit + blurred background']];
-const SRC_TYPES=[['none','None'],['ndi','NDI (network)'],['usb','USB camera / capture device'],['stream','RTMP / SRT stream'],['spout','Spout (program on this PC)']];
+const SRC_TYPES=[['none','None'],['ndi','NDI (network)'],['usb','USB camera / capture device'],['stream','RTMP / SRT stream'],['avoip','EasyAVoIP (network)'],['spout','Spout (program on this PC)']];
 const uiType={}, lastType={}, ndiKey={}, usbKey={}, usbFill={};
 // USB camera helpers: the formats of the camera chosen in the menu, and the sound device that probably goes with it
 const camOf=id=>(S&&S.usbCameras||[]).find(c=>c.id===id);
@@ -418,6 +426,11 @@ function buildInputs(){
        <label>Sound</label><label class="sub" style="margin:0"><input type="checkbox" id="si${i}aud"> use the stream's sound</label>
        <span></span><span><button class="btn sm auto" id="si${i}go">Start</button> <span id="si${i}st" class="sub" style="margin:0"></span></span>
      </div>
+     <div class="dc" data-t="avoip">
+       <label>EasyAVoIP source</label><select id="ev${i}src"></select>
+       <label>Alpha</label><label class="sub" style="margin:0"><input type="checkbox" id="ev${i}alpha"> use the source's alpha, if it has one (for keying)</label>
+       <span></span><span id="ev${i}st" class="sub" style="margin:0"></span>
+     </div>
      <div class="dc" data-t="spout">
        <label>Sender</label><input type="text" id="sp${i}name" list="spsenders" placeholder="Sender name" maxlength="200">
        <label>Options</label><span><label class="sub" style="margin:0"><input type="checkbox" id="sp${i}alpha"> use its alpha (for keying)</label>
@@ -440,6 +453,7 @@ function buildInputs(){
         if(inp.rtmp&&inp.rtmp.active)await api(`input/${i}/rtmp`,{action:'stop'});
         if(inp.spout&&inp.spout.active)await api(`input/${i}/spout`,{action:'stop'});
         if(inp.usb&&inp.usb.active)await api(`input/${i}/usb`,{action:'stop'});
+        if(inp.avoip&&inp.avoip.active)await api(`input/${i}/avoip`,{action:'stop'});
         send({source:''});
       }
     };
@@ -471,6 +485,12 @@ function buildInputs(){
       const b={action:live?'stop':'start',mode:$(`#si${i}mode`).value,port:+$(`#si${i}port`).value,path:$(`#si${i}path`).value.trim(),url:$(`#si${i}url`).value.trim(),width:w,height:hh,fps:+$(`#si${i}fps`).value,audio:$(`#si${i}aud`).checked};
       const r=await api(`input/${i}/rtmp`,b);strKey.inp[i]='';strMsg.inp[i]=(r.error&&!live)?r.error:'';render(r);};
     showMode();
+    // EasyAVoIP
+    $(`#ev${i}src`).onchange=async e=>{
+      const [senderId,sourceId]=e.target.value.split('|');e.target.blur();
+      const r=await api(`input/${i}/avoip`,e.target.value?{action:'start',senderId,sourceId}:{action:'stop'});
+      strMsg.ev[i]=r.error||'';evKey[i]='';render(r);};
+    $(`#ev${i}alpha`).onchange=e=>{const on=e.target.checked;e.target.blur();api(`input/${i}/avoip`,{alpha:on}).then(render);};
     // Spout
     $(`#sp${i}go`).onclick=async()=>{
       const live=S.inputs[i-1].spout.active;
@@ -484,7 +504,7 @@ function renderInputs(s){
   for(const inp of s.inputs){
     const i=inp.slot;
     // what actually feeds the input; a type picked in the menu but not started yet is kept until that changes
-    const t=inp.usb&&inp.usb.active?'usb':inp.rtmp&&inp.rtmp.active?'stream':inp.spout&&inp.spout.active?'spout':inp.source?'ndi':'none';
+    const t=inp.usb&&inp.usb.active?'usb':inp.rtmp&&inp.rtmp.active?'stream':inp.spout&&inp.spout.active?'spout':inp.avoip&&inp.avoip.active?'avoip':inp.source?'ndi':'none';
     if(lastType[i]!==t){lastType[i]=t;delete uiType[i];}
     const shown=uiType[i]||t;
     setIf($(`#in${i}type`),shown);showType(i,shown);
@@ -496,11 +516,32 @@ function renderInputs(s){
     setIf($(`#in${i}fit`),inp.fit);setIf($(`#in${i}blur`),inp.blur);
     if(document.activeElement!==$(`#in${i}fit`))showBlur(i,inp.fit);
     setText($(`#in${i}sig`),inp.connected?`${inp.w} x ${inp.h}${inp.alpha?', alpha':''}`:'No signal');
-    renderUsb(s,inp);
-    const tag=$(`#in${i}tag`),tt={none:'',ndi:'NDI',usb:'USB',stream:'STREAM',spout:'SPOUT'}[t];
+    renderUsb(s,inp);renderAvoipIn(s,inp);
+    const tag=$(`#in${i}tag`),tt={none:'',ndi:'NDI',usb:'USB',stream:'STREAM',avoip:'EasyAVoIP',spout:'SPOUT'}[t];
     if(tag.dataset.k!==tt+inp.connected){tag.dataset.k=tt+inp.connected;tag.innerHTML=tt?`<span class="tag${inp.connected?' on':''}">${tt}</span>`:'';}
     $(`#ic${i}`).classList.toggle('live',!!inp.connected);
   }
+}
+const evKey={};
+const evName=x=>`${x.name} (${x.sender})`;
+function renderAvoipIn(s,inp){
+  const i=inp.slot,a=inp.avoip,sel=$(`#ev${i}src`);if(!a||!sel)return;
+  const list=s.avoip&&s.avoip.sources||[],cur=a.sourceId?a.senderId+'|'+a.sourceId:'';
+  const k=JSON.stringify([cur,a.name,a.sender,list.map(x=>[x.senderId,x.sourceId,x.name,x.sender,x.signal])]);
+  if(evKey[i]!==k&&document.activeElement!==sel){evKey[i]=k;
+    const by={};for(const x of list)(by[x.sender]=by[x.sender]||[]).push(x);
+    let o='<option value="">(choose a source)</option>';
+    for(const n of Object.keys(by))o+=`<optgroup label="${esc(n)}">`+by[n].map(x=>`<option value="${esc(x.senderId+'|'+x.sourceId)}">${esc(x.name)} - ${x.w} x ${x.h}, ${+x.fps.toFixed(2)} fps${x.alpha?', alpha':''}${x.signal?'':' (no signal)'}</option>`).join('')+'</optgroup>';
+    if(cur&&!list.some(x=>x.senderId+'|'+x.sourceId===cur))o+=`<option value="${esc(cur)}">${esc(evName({name:a.name||a.sourceId,sender:a.sender||'unknown sender'}))} - not on the network</option>`;
+    sel.innerHTML=o;sel.value=cur;}
+  if(document.activeElement!==$(`#ev${i}alpha`))$(`#ev${i}alpha`).checked=a.alpha;
+  let t='';
+  if(a.active){
+    if(a.state==='playing')t=`LIVE, ${a.using}, decoded by the ${a.decoder==='Processor'?'processor (adds delay)':'graphics card'} in ${a.ms} ms`+(a.lost?`, ${a.lost} packets lost`:'')+(a.separateSound?', sound from another source':'');
+    else t=({connecting:'Connecting...',lost:'Lost',error:'Problem'})[a.state]||'';
+    if(a.error)t+=(t?' - ':'')+a.error;
+  }else if(strMsg.ev[i])t=strMsg.ev[i];
+  setText($(`#ev${i}st`),t);
 }
 function renderUsb(s,inp){
   const i=inp.slot,u=inp.usb;if(!u)return;
@@ -970,6 +1011,43 @@ $('#dapply').onclick=()=>{
 // ---- streaming (RTMP / SRT in and out)
 function setText(el,t){if(el&&el.textContent!==t)el.textContent=t;}
 const STATE_TXT={idle:'Not streaming',starting:'Connecting...',live:'LIVE',waiting:'Waiting',error:'Problem'};
+// ---- EasyAVoIP out, and the Patching tab
+const evoKey={},evoMsg={};
+function buildAvoip(){
+  let h='';
+  for(const m of range(NM)) h+=`<div><h3>Mix ${m}</h3><div class="grid2">
+    <label>Offer on the network</label><label class="sub" style="margin:0"><input type="checkbox" id="eo${m}on"> yes</label>
+    <label>Bitrate (Mbit/s)</label><span><input type="number" id="eo${m}br" min="0.5" max="160" step="0.5" style="width:80px"> <span class="sub" style="margin:0">empty = automatic</span></span>
+    <label>Multicast</label><label class="sub" style="margin:0"><input type="checkbox" id="eo${m}mc"> unless a receiver asks for unicast</label>
+  </div><div class="row"><span id="eo${m}st" class="sub" style="margin:0"></span></div></div>`;
+  $('#evout').innerHTML=h;
+  for(const m of range(NM)){
+    const send=async(e,b)=>{e.target.blur();const r=await api(`mix/${m}/avoip`,b);evoKey[m]='';evoMsg[m]=r.error||'';render(r);};
+    $(`#eo${m}on`).onchange=e=>send(e,{on:e.target.checked});
+    $(`#eo${m}mc`).onchange=e=>send(e,{multicast:e.target.checked});
+    $(`#eo${m}br`).onchange=e=>send(e,{bitrateKbps:Math.round((+e.target.value||0)*1000)});
+  }
+}
+function renderAvoip(s){
+  const v=s.avoip||{available:false},wanted=s.inputs.some(i=>(uiType[i.slot]||lastType[i.slot])==='avoip');
+  const none='This build has no EasyAVoIP support. Rebuild with -DEASYAVOIP_DIR=<the EasyAVOIP folder> (see the README).';
+  setText($('#evwarn'),wanted?(v.available?v.error||'':none):'');
+  setText($('#evoerr'),v.available?v.error||'':none);
+  $('#evout').classList.toggle('hide',!v.available);
+  const open=!$('#patching').classList.contains('hide'),f=$('#patchframe');
+  f.classList.toggle('hide',!v.available);$('#patchoff').classList.toggle('hide',!!v.available);
+  if(open&&v.available&&!f.getAttribute('src'))f.src='patch.html';
+  for(const mx of s.mixes){
+    const m=mx.id,a=mx.avoip;if(!a||!$(`#eo${m}on`))continue;
+    const k=JSON.stringify([a.on,a.bitrateKbps,a.autoKbps,a.multicast]);
+    if(k!==evoKey[m]&&!$('#evout').contains(document.activeElement)){evoKey[m]=k;
+      $(`#eo${m}on`).checked=a.on;$(`#eo${m}mc`).checked=a.multicast;
+      $(`#eo${m}br`).value=a.bitrateKbps?a.bitrateKbps/1000:'';$(`#eo${m}br`).placeholder=a.autoKbps/1000;}
+    let t=a.state==='off'?'Not offered':a.state==='live'?`LIVE, ${a.encoder}, ${a.ms} ms from mix to network. Shown on: ${a.receivers.map(r=>`${r.name} ${r.output} (${r.transport})`).join(', ')||'-'}`:a.state==='error'?'Problem':'Ready, nobody is watching';
+    const e=a.error||evoMsg[m];if(e)t+=' - '+e;
+    setText($(`#eo${m}st`),t);$(`#eo${m}st`).style.color=e?'#ff9f43':'';
+  }
+}
 // ---- AES67 out (a mix's sound to Dante)
 const aesKey={},aesMsg={};
 function buildAes(){
@@ -1037,7 +1115,7 @@ function buildStream(){
       const r=await api(`mix/${m}/stream`,b);$(`#so${m}key`).value='';strKey.out[m]='';strMsg.out[m]=(r.error&&!live)?r.error:'';render(r);};
   }
 }
-const strKey={out:{},inp:{},sp:{},rec:{}},strMsg={out:{},inp:{},sp:{},usb:{},rec:{}};
+const strKey={out:{},inp:{},sp:{},rec:{}},strMsg={out:{},inp:{},sp:{},usb:{},ev:{},rec:{}};
 function hms(t){t=Math.max(0,t|0);const h=Math.floor(t/3600),m=Math.floor(t/60)%60,x=t%60;return (h?h+':':'')+String(m).padStart(h?2:1,'0')+':'+String(x).padStart(2,'0');}
 function baseName(f){return f.split(/[\\/]/).pop();}
 function renderStream(s){
@@ -1099,9 +1177,9 @@ function renderStream(s){
 }
 
 // ---- tabs
-const TABS=[['t-mix','mixes'],['t-aud','audio'],['t-in','inputs'],['t-out','output'],['t-gfx','graphics']];
+const TABS=[['t-mix','mixes'],['t-aud','audio'],['t-in','inputs'],['t-out','output'],['t-pat','patching'],['t-gfx','graphics']];
 function showTab(sec){for(const [t2,s2] of TABS){$('#'+t2).classList.toggle('sel',s2===sec);$('#'+s2).classList.toggle('hide',s2!==sec);}}
-for(const [t,sec] of TABS) $('#'+t).onclick=()=>{showTab(sec);history.replaceState(null,'','#'+sec);};
+for(const [t,sec] of TABS) $('#'+t).onclick=()=>{showTab(sec);history.replaceState(null,'','#'+sec);if(S)renderAvoip(S);};
 if(TABS.some(([,s2])=>'#'+s2===location.hash))showTab(location.hash.slice(1));  // a refresh stays on the same tab
 
 // ---- polling
@@ -1118,7 +1196,7 @@ async function boot(){
   let s=null;
   while(!s){try{s=await api('state');}catch(e){offline();await new Promise(r=>setTimeout(r,1500));}}
   NI=s.inputs.length;NM=s.mixes.length;
-  buildMixes();buildInputs();buildConsole();buildOutput();buildStream();buildAes();buildLayout(s);
+  buildMixes();buildInputs();buildConsole();buildOutput();buildStream();buildAes();buildAvoip();buildLayout(s);
   for(const m of range(NM)){const b=document.createElement('button');b.className='btn';b.id='lt'+m;b.innerHTML=`Mix ${m}<small>Hidden</small>`;
     b.onclick=()=>ltToggle(m);$('#ltbtns').appendChild(b);}
   render(s);loadGraphics();

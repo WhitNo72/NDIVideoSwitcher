@@ -61,7 +61,8 @@ class AudioRing {
 
     if (c.valid && c.epoch != epoch_) c.valid = false;
     if (!c.valid) {
-      if (w_ < (uint64_t)(target + 16.0)) {  // still priming
+      // Still priming, or nothing new since it ran dry (the source has stopped)
+      if (w_ < (uint64_t)(target + 16.0) || (c.dry && w_ == c.dryAt)) {
         silence();
         return false;
       }
@@ -69,6 +70,7 @@ class AudioRing {
       c.ratio = 1.0;
       c.epoch = epoch_;
       c.valid = true;
+      c.dry = false;
     }
     double fill = (double)w_ - c.pos;
     const double limit = std::min(target * 3.0 + need0 * 4.0, (double)kCap - 8192.0);
@@ -83,12 +85,16 @@ class AudioRing {
     const double step = nominal * c.ratio;
     if (fill < n * step + 4.0) {  // ran dry
       c.valid = false;
+      c.dry = true;
+      c.dryAt = w_;
+      c.from = (int64_t)c.pos;
       under_[rd]++;
       silence();
       return false;
     }
-    auto L = [&](int64_t k) { return l_[(size_t)(k % (int64_t)kCap)]; };
-    auto R = [&](int64_t k) { return r_[(size_t)(k % (int64_t)kCap)]; };
+    // What was played before it ran dry is not played again: silence fills the buffer up instead.
+    auto L = [&](int64_t k) { return k < c.from ? 0.f : l_[(size_t)(k % (int64_t)kCap)]; };
+    auto R = [&](int64_t k) { return k < c.from ? 0.f : r_[(size_t)(k % (int64_t)kCap)]; };
     for (int i = 0; i < n; i++) {
       const double p = c.pos + i * step;
       const int64_t i0 = (int64_t)p;
@@ -114,6 +120,9 @@ class AudioRing {
   struct Cur {
     double pos = 0, ratio = 1;
     bool valid = false;
+    bool dry = false;    // ran dry, and not started again yet
+    uint64_t dryAt = 0;  // what had been written then
+    int64_t from = 0;    // the first sample not played by then
     uint32_t epoch = 0;
   };
   static constexpr size_t kCap = (size_t)kAudioRate * 4;

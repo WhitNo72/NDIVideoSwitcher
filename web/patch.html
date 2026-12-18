@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<!-- The Patching page: every EasyAVoIP sender and receiver on the network. Shown on the Patching tab, and works by
+     itself too (/patch.html), for example on a tablet. Made from the page of the EasyAVOIP controller, with the same
+     calls under /api/avoip. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EasySwitcher Patching</title>
+<style>
+  :root { color-scheme: dark; --bg:#111418; --panel:#1a1f26; --line:#2b323c; --text:#e6e9ee; --dim:#8b94a1; --accent:#3e63dd;
+          --ok:#30a46c; --warn:#e0a526; --bad:#e5534b; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1400px; margin: 0 auto; padding: 16px 16px 48px; }
+  header { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom: 8px; }
+  h1 { font-size: 22px; margin: 0; font-weight: 650; flex: 1; }
+  body.embed main { padding: 0 0 16px; }
+  body.embed h1 { font-size: 15px; }
+  .badge.self { background: rgba(62,99,221,.2); color: #a9bcff; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 22px 0 10px; font-weight: 600; }
+  button { font: inherit; color: var(--text); background: #222837; border: 1px solid var(--line); border-radius: 8px;
+           padding: 6px 12px; cursor: pointer; }
+  button:hover { border-color: #3a4256; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.link { background: none; border: none; color: var(--dim); padding: 2px 6px; font-size: 13px; }
+  button.link:hover { color: var(--text); }
+  input, select { font: inherit; color: var(--text); background: #0b0e14; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; }
+  input[type=number] { width: 90px; }
+  input[type=checkbox] { width: 18px; height: 18px; vertical-align: middle; accent-color: var(--accent); }
+  .cols { display: grid; grid-template-columns: 3fr 2fr; gap: 24px; align-items: start; }
+  @media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
+  .panel.off { opacity: .55; }
+  .dev { display:flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+  .dev b { font-size: 16px; font-weight: 600; }
+  .dim { color: var(--dim); font-size: 13px; }
+  .badge { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; padding: 1px 8px; border-radius: 999px;
+           background: rgba(229,83,75,.15); color: var(--bad); }
+  .item { border-top: 1px solid var(--line); padding: 10px 0 6px; }
+  .item:first-of-type { border-top: none; }
+  .line { display:flex; align-items:center; gap: 10px; flex-wrap: wrap; }
+  .line .name { font-weight: 600; min-width: 110px; }
+  .line select.route { flex: 1; min-width: 200px; max-width: 420px; }
+  .line.sound { margin-top: 6px; }
+  .line.sound .name { font-weight: 400; color: var(--dim); }
+  .line label { display: flex; align-items: center; gap: 6px; }
+  .pill { display:inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; text-transform: uppercase;
+          letter-spacing: .05em; background: #2a3040; color: var(--dim); white-space: nowrap; }
+  .pill.playing { background: rgba(47,184,122,.15); color: var(--ok); }
+  .pill.connecting { background: rgba(224,165,38,.15); color: var(--warn); }
+  .pill.lost, .pill.error { background: rgba(229,83,75,.15); color: var(--bad); }
+  .msg { color: var(--dim); font-size: 13px; margin-top: 2px; }
+  .msg.bad { color: var(--bad); }
+  .msg.left-out { padding: 10px 14px; }
+  .more .bad { color: var(--bad); font-size: 13px; }
+  .more { display:flex; gap: 16px; flex-wrap: wrap; align-items: center; margin: 8px 0 4px; padding: 10px 12px; background: #12161e;
+          border-radius: 10px; }
+  .more label { color: var(--dim); font-size: 13px; display:flex; align-items:center; gap: 6px; }
+  .sig { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); display: inline-block; }
+  .sig.no { background: var(--bad); }
+  .watch { font-size: 13px; color: var(--dim); margin-top: 2px; }
+  .empty { color: var(--dim); }
+  #toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #3a1d1d; color: #ffd9d6;
+           border: 1px solid #6b2b2b; border-radius: 10px; padding: 10px 16px; max-width: 90vw; display: none; }
+  #conn { font-size: 13px; color: var(--dim); }
+  #conn.bad { color: var(--bad); }
+  footer { color: var(--dim); font-size: 12px; margin-top: 28px; }
+  .views { display:flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .views button { border: none; border-radius: 0; background: none; color: var(--dim); padding: 6px 12px; }
+  .views button.on { background: #222837; color: var(--text); }
+  .gridwrap { overflow: auto; max-height: calc(100vh - 140px); border: 1px solid var(--line); border-radius: 12px; background: var(--panel); margin-top: 14px; }
+  table.grid { border-collapse: separate; border-spacing: 0; font-size: 14px; }
+  .grid th, .grid td { border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); padding: 0; }
+  .grid thead th { position: sticky; top: 0; background: var(--panel); z-index: 2; font-weight: 600; padding: 6px 8px; vertical-align: bottom; }
+  .grid thead tr:nth-child(2) th { top: 33px; }
+  .grid thead th.sender { text-align: left; color: var(--dim); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+  .grid thead th.src { min-width: 92px; max-width: 140px; font-size: 13px; text-align: center; }
+  .grid thead th.src .d { display:block; color: var(--dim); font-weight: 400; font-size: 11px; }
+  .grid th.dest { position: sticky; left: 0; background: var(--panel); z-index: 1; text-align: left; padding: 4px 12px; min-width: 210px; font-weight: 400; }
+  .grid thead th.corner { left: 0; z-index: 3; position: sticky; }
+  .grid th.dest b { font-weight: 600; display: block; }
+  .grid th.dest .dim { display: block; }
+  .grid td button { width: 100%; height: 44px; min-width: 92px; border: none; border-radius: 0; background: none; color: var(--dim); font-size: 12px; }
+  .grid td button:hover:not(:disabled) { background: rgba(61,139,253,.12); }
+  .grid td button:disabled { cursor: not-allowed; opacity: .35; }
+  .grid td button.on { background: rgba(61,139,253,.22); color: var(--text); font-weight: 600; box-shadow: inset 0 0 0 2px var(--accent); }
+  .grid td button.on.playing { background: rgba(47,184,122,.18); box-shadow: inset 0 0 0 2px var(--ok); color: var(--ok); }
+  .grid td button.on.connecting { background: rgba(224,165,38,.15); box-shadow: inset 0 0 0 2px var(--warn); color: var(--warn); }
+  .grid td button.on.lost, .grid td button.on.error { background: rgba(229,83,75,.15); box-shadow: inset 0 0 0 2px var(--bad); color: var(--bad); }
+  .grid tr.off th.dest { opacity: .55; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>EasyAVoIP patching</h1>
+    <span id="conn">Connecting…</span>
+    <div class="views"><button data-act="view" data-view="lists">Lists</button><button data-act="view" data-view="grid">Grid</button></div>
+    <form class="line" id="addform">
+      <input id="addr" placeholder="Add by address: 192.168.1.20" size="26" autocomplete="off">
+      <button type="submit">Add</button>
+    </form>
+  </header>
+  <div class="gridwrap" id="grid" hidden></div>
+  <div class="cols" id="lists">
+    <section><h2>Destinations</h2><div id="receivers"><p class="empty">Looking for receivers…</p></div></section>
+    <section><h2>Sources</h2><div id="senders"><p class="empty">Looking for senders…</p></div></section>
+  </div>
+  <footer>Every EasyAVoIP sender and receiver on the network. Pick a source for a destination: a mix of this switcher on a decoder's screen, a camera or computer into one of its inputs, or one device straight to another. Patching to an input of this switcher takes it over from NDI, a camera, a stream or Spout.</footer>
+</main>
+<div id="toast"></div>
+<script>
+"use strict";
+const API = "/api/avoip/";
+if (window.parent !== window) document.body.className = "embed";
+let S = { devices: [], addresses: [], self: [], version: 0 };
+const open = new Set();    // panels the operator opened, kept open across updates
+const drafts = {};         // values typed into edit forms and not saved yet
+let pending = false, lastHtml = ["", "", ""];
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const $ = id => document.getElementById(id);
+const byId = id => S.devices.find(d => d.device && d.device.id === id);
+const isSelf = d => !!(d.device && S.self.includes(d.device.id));  // this switcher's own mixes and inputs
+const selfBadge = d => isSelf(d) ? '<span class="badge self">this switcher</span>' : "";
+const selfFirst = list => list.filter(isSelf).concat(list.filter(d => !isSelf(d)));
+const devName = d => d.device ? d.device.name : d.address;
+const rate = fr => fr ? +(fr.num / fr.den).toFixed(3) : 0;
+
+function toast(msg) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.style.display = "block";
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { t.style.display = "none"; }, 6000);
+}
+
+async function api(method, path, body) {
+  try {
+    const r = await fetch(API + path, { method, headers: body ? { "Content-Type": "application/json" } : {},
+                                  body: body ? JSON.stringify(body) : undefined });
+    if (!r.ok) {
+      let m = "The request failed (HTTP " + r.status + ").";
+      try { const j = await r.json(); if (j.error && j.error.message) m = j.error.message; } catch (e) {}
+      toast(m);
+      return false;
+    }
+    wake();
+    return true;
+  } catch (e) {
+    toast("The switcher did not answer.");
+    return false;
+  }
+}
+
+function format(src) {
+  const v = src.video, parts = [v.width + "×" + v.height + " " + rate(v.frameRate) + "p",
+                                (v.bitrateKbps / 1000).toFixed(v.bitrateKbps % 1000 ? 1 : 0) + " Mbit/s"];
+  if (src.audio) parts.push("sound");
+  if (src.alpha) parts.push("alpha");
+  return parts.join(" · ");
+}
+
+// Can this output play this source? (spec 4.2: the receiver lists what it accepts)
+function playable(out, src) {
+  const v = src.video, list = (out.accept && out.accept.video) || [];
+  const fits = list.some(a => a.codec === v.codec && v.width <= a.maxWidth && v.height <= a.maxHeight &&
+                              rate(v.frameRate) <= a.maxFrameRate + 0.01);
+  return fits ? "" : "too large for this destination";
+}
+
+function stateText(o) {
+  const st = o.status || {}, r = o.route;
+  if (!r) return "";
+  const s = byId(r.deviceId), src = s && s.sources.find(x => x.id === r.sourceId);
+  let t = (s ? devName(s) : "A sender not on the network") + " › " + (src ? src.name : r.sourceId);
+  if (st.transport) t += " · " + st.transport;
+  return t;
+}
+
+// Sources or outputs a device lists that the controller cannot read, with the reason, so they are not just missing.
+const unreadable = (items, what) => (items || []).map(x =>
+  '<div class="item"><div class="line"><span class="name">' + esc(x.name || x.id || "Unnamed " + what) + '</span><span class="pill error">not usable</span></div>' +
+  '<div class="msg bad">This ' + what + " cannot be read: " + esc(x.reason) + "</div></div>").join("");
+
+function renderReceivers() {
+  const recv = selfFirst(S.devices.filter(d => d.device ? d.device.roles.includes("receiver") : !d.online));
+  if (!recv.length) return '<p class="empty">No receivers found yet. They appear here by themselves, or add one by address.</p>';
+  const senders = S.devices.filter(d => d.device && d.device.roles.includes("sender"));
+  return recv.map(d => {
+    const id = d.device ? d.device.id : "";
+    let h = '<div class="panel' + (d.online ? "" : " off") + '"><div class="dev"><b>' + esc(devName(d)) + "</b>" + selfBadge(d) +
+            '<span class="dim">' + esc(d.address) + "</span>";
+    if (!d.online) h += '<span class="badge" title="' + esc(d.error) + '">offline</span>';
+    if (id && d.device.editable && d.device.editable.includes("name"))
+      h += '<button class="link" data-act="rename" data-dev="' + esc(id) + '">Rename</button>';
+    if (d.manual) h += '<button class="link" data-act="forget" data-addr="' + esc(d.address) + '">Remove</button>';
+    h += "</div>";
+    if (!d.online && d.error) h += '<div class="msg bad">' + esc(d.error) + "</div>";
+    for (const o of d.outputs) {
+      const key = "out:" + id + ":" + o.id, st = (o.status && o.status.state) || "idle", r = o.route;
+      const cur = r ? r.deviceId + "|" + r.sourceId : "";
+      let opts = '<option value="">Nothing</option>', known = !r;
+      for (const s of senders) {
+        opts += '<optgroup label="' + esc(devName(s) + (s.online ? "" : " (offline)")) + '">';
+        for (const src of s.sources) {
+          const v = s.device.id + "|" + src.id, why = playable(o, src);
+          if (v === cur) known = true;
+          opts += '<option value="' + esc(v) + '"' + (v === cur ? " selected" : "") + (why && v !== cur ? " disabled" : "") + ">" +
+                  esc(src.name) + (src.signal ? "" : " (no signal)") + (why ? " (" + why + ")" : "") + "</option>";
+        }
+        opts += "</optgroup>";
+      }
+      if (!known) opts += '<option value="' + esc(cur) + '" selected>' + esc(r.sourceId) + " (not on the network)</option>";
+      h += '<div class="item"><div class="line"><span class="name">' + esc(o.name || o.id) + "</span>" +
+           '<select class="route" data-act="route" data-dev="' + esc(id) + '" data-out="' + esc(o.id) + '"' + (d.online ? "" : " disabled") + ">" + opts + "</select>" +
+           '<span class="pill ' + esc(st) + '">' + esc(st) + "</span>" +
+           '<button class="link" data-act="toggle" data-key="' + esc(key) + '">' + (open.has(key) ? "Less" : "Settings") + "</button></div>";
+      const msg = (o.status && o.status.message) || "", info = stateText(o);
+      if (info || msg) h += '<div class="msg' + (st === "error" || st === "lost" ? " bad" : "") + '">' + esc(info) + (info && msg ? " — " : "") + esc(msg) + "</div>";
+      h += soundLine(d, o, id, senders);
+      if (open.has(key)) {
+        const se = o.settings || {}, tr = r ? r.transport : "auto";
+        const at = 'data-dev="' + esc(id) + '" data-out="' + esc(o.id) + '"';
+        h += '<div class="more">' +
+             '<label>Sound delay <input type="number" min="' + (isSelf(d) ? 0 : -200) + '" max="500" step="5" value="' + esc(se.audioOffsetMs) + '" data-act="offset" ' + at + "> ms</label>" +
+             '<label><input type="checkbox" data-act="mute" ' + at + (se.audioMuted ? " checked" : "") + "> Mute</label>" +
+             '<label>If the picture is lost <select data-act="onloss" ' + at + ">" +
+             [["message", isSelf(d) ? "go black" : "say “No signal”"], ["black", "go black"], ["hold", "hold the last picture"]].filter(([v]) => !(isSelf(d) && v === (se.onLoss === "message" ? "black" : "message"))).map(([v, t]) =>
+               '<option value="' + v + '"' + (se.onLoss === v ? " selected" : "") + ">" + t + "</option>").join("") + "</select></label>" +
+             '<label>Network <select data-act="transport" ' + at + (r ? "" : " disabled") + ">" +
+             [["auto", "automatic"], ["multicast", "multicast"], ["unicast", "unicast"]].map(([v, t]) =>
+               '<option value="' + v + '"' + (tr === v ? " selected" : "") + ">" + t + "</option>").join("") + "</select></label>" +
+             screenSettings(o, at) + "</div>";
+      }
+      h += "</div>";
+    }
+    h += unreadable(d.unreadableOutputs, "output");
+    if (d.online && !d.outputs.length && !(d.unreadableOutputs || []).length && d.device) h += '<p class="empty">This device has no outputs.</p>';
+    return h + "</div>";
+  }).join("");
+}
+
+// Where an output's sound comes from and where it plays (spec 5.5): the picture's source or another one with sound,
+// and one of the places the receiver lists.
+function soundLine(d, o, id, senders) {
+  if (!(o.accept && o.accept.audio)) return "";
+  const at = 'data-dev="' + esc(id) + '" data-out="' + esc(o.id) + '"' + (d.online ? "" : " disabled");
+  const ar = o.audioRoute, cur = ar ? ar.deviceId + "|" + ar.sourceId : "";
+  let opts = '<option value="">From the picture’s source</option>', known = !ar;
+  for (const s of senders) {
+    const withSound = s.sources.filter(src => src.audio);
+    if (!withSound.length) continue;
+    opts += '<optgroup label="' + esc(devName(s) + (s.online ? "" : " (offline)")) + '">';
+    for (const src of withSound) {
+      const v = s.device.id + "|" + src.id;
+      if (v === cur) known = true;
+      opts += '<option value="' + esc(v) + '"' + (v === cur ? " selected" : "") + ">" + esc(src.name) + "</option>";
+    }
+    opts += "</optgroup>";
+  }
+  if (!known) opts += '<option value="' + esc(cur) + '" selected>' + esc(ar.sourceId) + " (not on the network)</option>";
+  let h = '<div class="line sound"><span class="name">Sound</span><select class="route" data-act="aroute" ' + at + ">" + opts + "</select>";
+  if (o.audioDevices) {
+    const dev = (o.settings && o.settings.audioDevice) || "auto";
+    const list = [["auto", "automatic"], ["none", "nowhere"]].concat(o.audioDevices.map(x => [x.id, x.name]));
+    if (!list.some(([v]) => v === dev)) list.push([dev, dev + " (not there now)"]);
+    h += '<label class="dim">plays on <select data-act="adevice" ' + at + ">" + list.map(([v, t]) =>
+           '<option value="' + esc(v) + '"' + (v === dev ? " selected" : "") + ">" + esc(t) + "</option>").join("") + "</select></label>";
+  }
+  const ast = (o.audioStatus && o.audioStatus.state) || "idle";
+  if (ar) h += '<span class="pill ' + esc(ast) + '">' + esc(ast) + "</span>";
+  h += "</div>";
+  const amsg = ar && o.audioStatus && o.audioStatus.message;
+  if (amsg) h += '<div class="msg' + (ast === "error" || ast === "lost" ? " bad" : "") + '">' + esc(amsg) + "</div>";
+  return h;
+}
+
+// Screen modes are "1920x1080@60" (spec 5.4): a size, then the frame rates the screen has at that size.
+function parseMode(s) { const m = /^(\d+)x(\d+)@(\d+)$/.exec(s || ""); return m ? { size: m[1] + "x" + m[2], hz: +m[3] } : null; }
+const sizeLabel = s => s.replace("x", "×");
+const modeLabel = s => { const m = parseMode(s); return m ? sizeLabel(m.size) + " at " + m.hz + " Hz" : s; };
+
+function screenSettings(o, at) {
+  const d = o.display;
+  if (!d || !d.modes) return "";
+  const chosen = parseMode(o.settings && o.settings.displayMode), pref = parseMode(d.preferred);
+  const modes = d.modes.map(parseMode).filter(Boolean);
+  const sizes = [...new Set(modes.map(m => m.size))];
+  let h = '<label>Screen <select data-act="dsize" ' + at + '><option value="auto"' + (chosen ? "" : " selected") + ">automatic</option>" +
+          sizes.map(s => '<option value="' + esc(s) + '"' + (chosen && chosen.size === s ? " selected" : "") + ">" + esc(sizeLabel(s)) +
+                         (pref && pref.size === s ? " (the screen’s own)" : "") + "</option>").join("") + "</select>";
+  if (chosen) {
+    h += '<select data-act="drate" ' + at + ">" + modes.filter(m => m.size === chosen.size).map(m =>
+           '<option value="' + m.hz + '"' + (m.hz === chosen.hz ? " selected" : "") + ">" + m.hz + " Hz</option>").join("") + "</select>";
+  }
+  h += "</label>";
+  // What the screen runs at, when that is not plain from the choice.
+  if (!chosen) h += '<span class="dim">now ' + esc(modeLabel(d.mode)) + "</span>";
+  else if (o.settings.displayMode !== d.mode) h += '<span class="bad">the screen would not take it; now ' + esc(modeLabel(d.mode)) + "</span>";
+  return h;
+}
+
+function watchers(sender, src) {
+  return sender.sessions.filter(x => x.sourceId === src.id).map(x => {
+    const r = byId(x.receiverId), o = r && r.outputs.find(y => y.id === x.outputId);
+    const n = (r ? devName(r) : x.receiverName || x.address) + (o && r.outputs.length > 1 ? " › " + (o.name || o.id) : "");
+    const lost = x.stats ? x.stats.videoPacketsLost : 0;
+    return esc(n) + ' <span class="dim">(' + esc(x.transport) + (lost ? ", " + lost + " packets lost" : "") + ")</span>";
+  });
+}
+
+const kSizes = [[3840, 2160], [2560, 1440], [1920, 1200], [1920, 1080], [1280, 720], [1024, 768]];
+const kRates = [[24, 1], [25, 1], [30, 1], [50, 1], [60, 1]];
+
+function renderSenders() {
+  const send = selfFirst(S.devices.filter(d => d.device && d.device.roles.includes("sender")));
+  if (!send.length) return '<p class="empty">No senders found yet.</p>';
+  return send.map(d => {
+    const id = d.device.id;
+    let h = '<div class="panel' + (d.online ? "" : " off") + '"><div class="dev"><b>' + esc(devName(d)) + "</b>" + selfBadge(d) +
+            '<span class="dim">' + esc(d.address) + "</span>";
+    if (!d.online) h += '<span class="badge" title="' + esc(d.error) + '">offline</span>';
+    if (d.device.editable && d.device.editable.includes("name"))
+      h += '<button class="link" data-act="rename" data-dev="' + esc(id) + '">Rename</button>';
+    if (d.manual) h += '<button class="link" data-act="forget" data-addr="' + esc(d.address) + '">Remove</button>';
+    h += "</div>";
+    if (!d.sources.length && !(d.unreadableSources || []).length) h += '<p class="empty">No sources are turned on.</p>';
+    for (const src of d.sources) {
+      const key = "src:" + id + ":" + src.id, ed = src.editable || [], w = watchers(d, src);
+      h += '<div class="item"><div class="line"><span class="sig' + (src.signal ? "" : " no") + '" title="' +
+           (src.signal ? "Picture coming in" : "No picture coming in") + '"></span><span class="name">' + esc(src.name) + "</span>" +
+           '<span class="dim">' + esc(format(src)) + "</span>" +
+           (ed.length ? '<button class="link" data-act="toggle" data-key="' + esc(key) + '">' + (open.has(key) ? "Close" : "Change") + "</button>" : "") +
+           "</div>";
+      h += '<div class="watch">' + (w.length ? "On " + w.join(", ") : "Not shown anywhere") + "</div>";
+      if (open.has(key)) {
+        const v = src.video, dk = k => drafts[key + ":" + k];
+        const at = 'data-key="' + esc(key) + '"';
+        h += '<div class="more">';
+        if (ed.includes("name"))
+          h += '<label>Name <input data-draft="name" ' + at + ' value="' + esc(dk("name") ?? src.name) + '" size="16"></label>';
+        if (ed.includes("video.size")) {
+          const cur = dk("size") ?? v.width + "x" + v.height;
+          const sizes = kSizes.map(s => s.join("x"));
+          if (!sizes.includes(v.width + "x" + v.height)) sizes.unshift(v.width + "x" + v.height);
+          h += '<label>Size <select data-draft="size" ' + at + ">" + sizes.map(s =>
+                 '<option' + (s === cur ? " selected" : "") + ">" + s + "</option>").join("") + "</select></label>";
+        }
+        if (ed.includes("video.frameRate")) {
+          const cur = dk("rate") ?? v.frameRate.num + "/" + v.frameRate.den;
+          const rates = kRates.map(r => r.join("/"));
+          if (!rates.includes(v.frameRate.num + "/" + v.frameRate.den)) rates.unshift(v.frameRate.num + "/" + v.frameRate.den);
+          h += '<label>Frame rate <select data-draft="rate" ' + at + ">" + rates.map(r => {
+                 const [n, dd] = r.split("/");
+                 return '<option value="' + r + '"' + (r === cur ? " selected" : "") + ">" + +(n / dd).toFixed(3) + "</option>";
+               }).join("") + "</select></label>";
+        }
+        if (ed.includes("video.bitrateKbps"))
+          h += '<label>Bitrate <input type="number" min="0.1" max="1000" step="0.5" data-draft="mbps" ' + at +
+               ' value="' + esc(dk("mbps") ?? v.bitrateKbps / 1000) + '"> Mbit/s</label>';
+        if (ed.includes("alpha.bitrateKbps") && src.alpha)
+          h += '<label>Alpha bitrate <input type="number" min="0.1" max="1000" step="0.5" data-draft="ambps" ' + at +
+               ' value="' + esc(dk("ambps") ?? src.alpha.bitrateKbps / 1000) + '"> Mbit/s</label>';
+        h += '<button class="primary" data-act="save" data-dev="' + esc(id) + '" data-src="' + esc(src.id) + '" ' + at + ">Save</button></div>";
+      }
+      h += "</div>";
+    }
+    h += unreadable(d.unreadableSources, "source");
+    return h + "</div>";
+  }).join("");
+}
+
+// The grid: a row for each screen output, a column for each source, grouped by sender. A lit cell is what the screen
+// shows, coloured by its status. "Nothing" clears a screen, so a stray click on a lit cell cannot blank it.
+function renderGrid() {
+  const recv = selfFirst(S.devices.filter(d => d.device && d.device.roles.includes("receiver")));
+  const send = selfFirst(S.devices.filter(d => d.device && d.device.roles.includes("sender")));
+  const rows = [];
+  for (const d of recv) for (const o of d.outputs) rows.push([d, o]);
+  if (!rows.length) return '<p class="empty" style="padding:16px">No receivers found yet.</p>';
+  const cols = [];
+  for (const s of send) for (const src of s.sources) cols.push([s, src]);
+  let h = '<table class="grid"><thead><tr><th class="dest corner" rowspan="2">Destination</th>' +
+          '<th class="src" rowspan="2">Nothing</th>';
+  for (const s of send)
+    if (s.sources.length) h += '<th class="sender" colspan="' + s.sources.length + '">' + esc(devName(s)) + (s.online ? "" : " (offline)") + "</th>";
+  h += "</tr><tr>";
+  for (const [s, src] of cols)
+    h += '<th class="src" title="' + esc(format(src)) + '">' + esc(src.name) +
+         '<span class="d">' + (src.signal ? esc(src.video.height + "p" + Math.round(rate(src.video.frameRate))) : "no signal") + "</span></th>";
+  h += "</tr></thead><tbody>";
+  for (const [d, o] of rows) {
+    const id = d.device.id, r = o.route, st = (o.status && o.status.state) || "idle";
+    const at = 'data-dev="' + esc(id) + '" data-out="' + esc(o.id) + '"' + (d.online ? "" : " disabled");
+    const many = d.outputs.length > 1, label = esc(many ? o.name || o.id : devName(d));
+    const msg = (o.status && o.status.message) || (d.online ? "" : "offline");
+    h += '<tr class="' + (d.online ? "" : "off") + '"><th class="dest"><b>' + label + (st === "idle" ? "" : ' <span class="pill ' + esc(st) + '">' + esc(st) + "</span>") + "</b>" +
+         (many ? '<span class="dim">' + esc(devName(d)) + "</span>" : "") + (msg ? '<span class="dim">' + esc(msg) + "</span>" : "") + "</th>";
+    h += '<td><button data-act="cell" data-sender="" data-src="" ' + at + (r ? "" : ' class="on"') + ' title="Show nothing">' + (r ? "" : "—") + "</button></td>";
+    for (const [s, src] of cols) {
+      const on = r && r.deviceId === s.device.id && r.sourceId === src.id, why = playable(o, src);
+      h += '<td><button data-act="cell" data-sender="' + esc(s.device.id) + '" data-src="' + esc(src.id) + '" ' + at +
+           (on ? ' class="on ' + esc(st) + '"' : "") + (why && !on ? " disabled" : "") +
+           ' title="' + esc(why ? why : (devName(s) + " › " + src.name + " on " + devName(d))) + '">' + (on ? esc(st) : "") + "</button></td>";
+    }
+    h += "</tr>";
+  }
+  h += "</tbody></table>";
+  const bad = [];
+  for (const d of S.devices)
+    for (const x of (d.unreadableSources || []).concat(d.unreadableOutputs || []))
+      bad.push(esc(devName(d)) + " › " + esc(x.name || x.id || "unnamed") + ": " + esc(x.reason));
+  return h + (bad.length ? '<div class="msg bad left-out">Left out, as they cannot be read:<br>' + bad.join("<br>") + "</div>" : "");
+}
+
+let view = localStorage.getItem("eavView") === "lists" ? "lists" : "grid";
+
+// Redraws, unless the operator is in the middle of using a control: then it waits until they leave it.
+function render() {
+  const a = document.activeElement;
+  if (a && a.closest && a.closest("main") && (a.tagName === "SELECT" || a.tagName === "INPUT")) { pending = true; return; }
+  pending = false;
+  $("grid").hidden = view !== "grid";
+  $("lists").hidden = view === "grid";
+  for (const b of document.querySelectorAll(".views button")) b.className = b.dataset.view === view ? "on" : "";
+  if (view === "grid") {
+    const g = renderGrid();
+    if (g !== lastHtml[2]) { $("grid").innerHTML = g; lastHtml[2] = g; }
+  } else {
+    const r = renderReceivers(), s = renderSenders();
+    if (r !== lastHtml[0]) { $("receivers").innerHTML = r; lastHtml[0] = r; }
+    if (s !== lastHtml[1]) { $("senders").innerHTML = s; lastHtml[1] = s; }
+  }
+}
+document.addEventListener("focusout", () => setTimeout(() => { if (pending) render(); }, 0));
+
+let wake = () => {};  // looks again now, after a change made here
+async function follow() {
+  for (;;) {
+    if (document.hidden || !innerWidth) {  // not on show: the Patching tab is closed
+      await new Promise(f => setTimeout(f, 300));
+      continue;
+    }
+    try {
+      const r = await fetch(API + (S.version ? "state/" + S.version : "state"), { cache: "no-store" });
+      if (!r.ok) throw new Error();
+      const n = await r.json();
+      if (!n.unchanged) S = n;
+      $("conn").textContent = ""; $("conn").className = "";
+      if (!n.unchanged) render();
+      await new Promise(f => { wake = f; setTimeout(f, 300); });
+    } catch (e) {
+      $("conn").textContent = "Lost contact with the switcher, retrying…"; $("conn").className = "bad";
+      S.version = 0;
+      await new Promise(f => setTimeout(f, 1500));
+    }
+  }
+}
+
+const base = (dev, out) => "devices/" + encodeURIComponent(dev) + "/outputs/" + encodeURIComponent(out);
+
+document.addEventListener("change", async e => {
+  const t = e.target, act = t.dataset.act;
+  if (t.dataset.draft) { drafts[t.dataset.key + ":" + t.dataset.draft] = t.value; return; }
+  if (act === "route") {
+    const [sender, source] = t.value.split("|");
+    if (!t.value) await api("DELETE", base(t.dataset.dev, t.dataset.out) + "/route");
+    else await api("PUT", base(t.dataset.dev, t.dataset.out) + "/route", { senderId: sender, sourceId: source });
+    t.blur();
+  } else if (act === "aroute") {
+    const [sender, source] = t.value.split("|");
+    if (!t.value) await api("DELETE", base(t.dataset.dev, t.dataset.out) + "/audio-route");
+    else await api("PUT", base(t.dataset.dev, t.dataset.out) + "/audio-route", { senderId: sender, sourceId: source });
+    t.blur();
+  } else if (act === "adevice") {
+    await api("PATCH", base(t.dataset.dev, t.dataset.out) + "/settings", { audioDevice: t.value });
+    t.blur();
+  } else if (act === "offset") {
+    await api("PATCH", base(t.dataset.dev, t.dataset.out) + "/settings", { audioOffsetMs: Math.round(+t.value) });
+  } else if (act === "mute") {
+    await api("PATCH", base(t.dataset.dev, t.dataset.out) + "/settings", { audioMuted: t.checked });
+  } else if (act === "onloss") {
+    await api("PATCH", base(t.dataset.dev, t.dataset.out) + "/settings", { onLoss: t.value });
+  } else if (act === "dsize" || act === "drate") {
+    const d = byId(t.dataset.dev), o = d && d.outputs.find(x => x.id === t.dataset.out);
+    let mode = "auto";
+    if (act === "drate") {
+      mode = parseMode(o.settings.displayMode).size + "@" + t.value;
+    } else if (t.value !== "auto") {
+      // The same frame rate as now if the screen has it at this size, otherwise its highest.
+      const rates = o.display.modes.map(parseMode).filter(m => m && m.size === t.value).map(m => m.hz);
+      const now = parseMode(o.display.mode);
+      mode = t.value + "@" + (now && rates.includes(now.hz) ? now.hz : Math.max(...rates));
+    }
+    await api("PATCH", base(t.dataset.dev, t.dataset.out) + "/settings", { displayMode: mode });
+    t.blur();
+  } else if (act === "transport") {
+    const d = byId(t.dataset.dev), o = d && d.outputs.find(x => x.id === t.dataset.out);
+    if (o && o.route) await api("PUT", base(t.dataset.dev, t.dataset.out) + "/route",
+                                { senderId: o.route.deviceId, sourceId: o.route.sourceId, transport: t.value });
+  }
+  render();
+});
+document.addEventListener("input", e => {
+  const t = e.target;
+  if (t.dataset.draft) drafts[t.dataset.key + ":" + t.dataset.draft] = t.value;
+});
+
+document.addEventListener("click", async e => {
+  const t = e.target.closest("button");
+  if (!t || !t.dataset.act) return;
+  const act = t.dataset.act;
+  if (act === "view") {
+    view = t.dataset.view;
+    localStorage.setItem("eavView", view);
+    render();
+  } else if (act === "cell") {
+    if (t.classList.contains("on")) return;  // already showing it
+    t.disabled = true;  // until the answer comes, so a double click sends one request
+    if (!t.dataset.src) await api("DELETE", base(t.dataset.dev, t.dataset.out) + "/route");
+    else await api("PUT", base(t.dataset.dev, t.dataset.out) + "/route", { senderId: t.dataset.sender, sourceId: t.dataset.src });
+    lastHtml[2] = "";
+    render();
+  } else if (act === "toggle") {
+    open.has(t.dataset.key) ? open.delete(t.dataset.key) : open.add(t.dataset.key);
+    render();
+  } else if (act === "rename") {
+    const d = byId(t.dataset.dev), n = prompt("New name for this device:", d ? devName(d) : "");
+    if (n && n.trim()) await api("PATCH", "devices/" + encodeURIComponent(t.dataset.dev), { name: n.trim() });
+  } else if (act === "forget") {
+    if (confirm("Stop showing " + t.dataset.addr + "?")) await api("POST", "addresses/remove", { address: t.dataset.addr });
+  } else if (act === "save") {
+    const key = t.dataset.key, d = byId(t.dataset.dev), src = d && d.sources.find(x => x.id === t.dataset.src);
+    if (!src) return;
+    const dk = k => drafts[key + ":" + k], change = {}, video = {};
+    if (dk("name") !== undefined && dk("name").trim() !== src.name) change.name = dk("name").trim();
+    if (dk("size") !== undefined && dk("size") !== src.video.width + "x" + src.video.height) {
+      const [w, h] = dk("size").split("x").map(Number); video.width = w; video.height = h;
+    }
+    if (dk("rate") !== undefined && dk("rate") !== src.video.frameRate.num + "/" + src.video.frameRate.den) {
+      const [n, dd] = dk("rate").split("/").map(Number); video.frameRate = { num: n, den: dd };
+    }
+    if (dk("mbps") !== undefined && Math.round(+dk("mbps") * 1000) !== src.video.bitrateKbps) video.bitrateKbps = Math.round(+dk("mbps") * 1000);
+    if (Object.keys(video).length) change.video = video;
+    if (dk("ambps") !== undefined && src.alpha && Math.round(+dk("ambps") * 1000) !== src.alpha.bitrateKbps)
+      change.alpha = { bitrateKbps: Math.round(+dk("ambps") * 1000) };
+    if (Object.keys(change).length && !await api("PATCH", "devices/" + encodeURIComponent(t.dataset.dev) +
+                                                 "/sources/" + encodeURIComponent(src.id), change)) return;
+    for (const k of Object.keys(drafts)) if (k.startsWith(key + ":")) delete drafts[k];
+    open.delete(key);
+    render();
+  }
+});
+
+$("addform").addEventListener("submit", async e => {
+  e.preventDefault();
+  const a = $("addr").value.trim();
+  if (a && await api("POST", "addresses", { address: a })) $("addr").value = "";
+});
+
+follow();
+</script>
+</body>
+</html>

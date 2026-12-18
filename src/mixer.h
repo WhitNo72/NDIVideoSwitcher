@@ -13,6 +13,7 @@
 
 #include "aes67.h"
 #include "audio.h"
+#include "avoip.h"
 #include "common.h"
 #include "decklink_out.h"
 #include "display_out.h"
@@ -42,6 +43,7 @@ struct SwitcherConfig {
   // same, unless --inputs / --mixes were given (layoutFromCli).
   int layoutInputs = kDefaultSlots, layoutMixes = kDefaultMixes;
   bool layoutFromCli = false;
+  std::string version;  // of the program, for other devices to see
   int webPort = 8080;  // for the multiview shown on a screen of this PC
 };
 
@@ -111,6 +113,11 @@ class Switcher {
   bool setRtmpIn(int slot, const nlohmann::json& j, std::string& err);
   // Spout (Windows GPU texture sharing) into an input slot. {"action":"start"|"stop", "name", "alpha", "flip"}.
   bool setSpoutIn(int slot, const nlohmann::json& j, std::string& err);
+  // EasyAVoIP into an input slot, and a mix out to EasyAVoIP: see Avoip::setInput and Avoip::setMix.
+  bool setAvoipIn(int slot, const nlohmann::json& j, std::string& err);
+  bool setAvoipOut(int mix, const nlohmann::json& j, std::string& err);
+  // The Patching page's API, see Avoip::api.
+  int avoipApi(const std::string& method, const std::string& path, const std::string& body, std::string& reply);
   // USB camera into an input slot. {"action":"start"|"stop", "id", "name", "width", "height", "fps" (0 = automatic),
   // "mirror" (flip left to right; applies at once),
   // "audioId", "audioName" (a sound device to use with it, "" = none)}.
@@ -154,6 +161,9 @@ class Switcher {
     std::unique_ptr<AudioCapture> audio;
   };
   UsbParts takeUsb(Slot& s);  // caller holds rtmpMu_
+  void makeAvoip();
+  void stopSources(int slot0);       // everything but EasyAVoIP
+  std::string sourceKind(int slot0);  // "NDI"... or "", likewise
   struct ExtAudio {  // an audio-only strip fed by a sound device
     std::string label;
     std::string device, deviceName;    // endpoint id and its name ("" = off); guarded by extMu_
@@ -280,4 +290,5 @@ class Switcher {
   std::array<ExtAudio, kExtAudio> ext_;  // declared last: their capture threads stop first
   std::mutex extMu_;                     // guards ext_[].label / device / deviceName / cap
   std::array<std::atomic<float>, kExtAudio> extPeakL, extPeakR;
+  std::unique_ptr<Avoip> avoip_;  // made by the constructor, removed by the destructor once the mixes have stopped
 };

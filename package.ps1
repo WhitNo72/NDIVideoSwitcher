@@ -15,13 +15,14 @@
   The version number is read from companion-module-easyswitcher\package.json (-Version overrides it).
 
   DeckLink output is compiled in from .\decklink_gen (-DeckLink '' leaves it out), the Spout input from
-  .\Spout2-master, and .\ffmpeg.exe is shipped next to switcher.exe
-  (use -Spout / -Ffmpeg to point somewhere else).
+  .\Spout2-master, EasyAVoIP from ..\EasyAVOIP (-EasyAvoip '' leaves it out), and .\ffmpeg.exe is shipped
+  next to switcher.exe (use -Spout / -EasyAvoip / -Ffmpeg to point somewhere else).
 #>
 param(
   [string]$Ndi = 'C:/Program Files/NDI/NDI 6 SDK',
   [string]$DeckLink = (Join-Path $PSScriptRoot 'decklink_gen'),
   [string]$Spout = (Join-Path $PSScriptRoot 'Spout2-master'),
+  [string]$EasyAvoip = (Join-Path $PSScriptRoot '..\EasyAVOIP'),
   [string]$Ffmpeg = (Join-Path $PSScriptRoot 'ffmpeg.exe'),
   [string]$Version = '',
   [string]$Build = (Join-Path $PSScriptRoot 'build-release'),
@@ -63,6 +64,13 @@ if ($DeckLink) {
 } else {
   $cfg += '-DDECKLINK_SDK_DIR='
   Write-Host 'Building without DeckLink output.' -ForegroundColor Yellow
+}
+if ($EasyAvoip) {
+  if (-not (Test-Path (Join-Path $EasyAvoip 'lib\CMakeLists.txt'))) { throw "EasyAVOIP was not found at '$EasyAvoip'. Pass -EasyAvoip with the folder of its repository, or -EasyAvoip '' to build without EasyAVoIP." }
+  $cfg += "-DEASYAVOIP_DIR=$((Resolve-Path $EasyAvoip).Path -replace '\\', '/')"
+} else {
+  $cfg += '-DEASYAVOIP_DIR='
+  Write-Host 'Building without EasyAVoIP.' -ForegroundColor Yellow
 }
 Write-Host '== Configuring' -ForegroundColor Cyan
 Run 'cmake' $cfg

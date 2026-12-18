@@ -22,7 +22,7 @@ set(NDI_SDK_DIR "C:/Program Files/NDI/NDI 6 SDK" CACHE PATH "Root of the NDI SDK
 set(DECKLINK_SDK_DIR "" CACHE PATH "DeckLink SDK Win/Include folder (contains DeckLinkAPI.idl). Optional.")
 
 add_executable(switcher
-  src/main.cpp src/host_ui.cpp src/mixer.cpp src/lowerthird.cpp src/ndi_io.cpp src/decklink_out.cpp src/gpu.cpp src/stream.cpp src/spout_in.cpp src/audio_in.cpp src/usb_in.cpp src/netif.cpp src/aes67.cpp src/display_out.cpp
+  src/main.cpp src/host_ui.cpp src/mixer.cpp src/lowerthird.cpp src/ndi_io.cpp src/decklink_out.cpp src/gpu.cpp src/stream.cpp src/spout_in.cpp src/audio_in.cpp src/usb_in.cpp src/netif.cpp src/aes67.cpp src/display_out.cpp src/avoip.cpp
   src/app.rc)
 
 # A windowed program (its own window and notification-area icon, no console), still starting at main().
@@ -37,7 +37,14 @@ if(MSVC AND EASYSWITCHER_STATIC_CRT)
   set_property(TARGET switcher PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
+# The version number is kept in the Companion module's package.json.
+file(READ "${CMAKE_SOURCE_DIR}/companion-module-easyswitcher/package.json" _package)
+string(REGEX MATCH "\"version\": *\"([0-9A-Za-z.+-]+)\"" _ "${_package}")
+set(EASYSWITCHER_VERSION "${CMAKE_MATCH_1}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS companion-module-easyswitcher/package.json)
+
 target_include_directories(switcher PRIVATE src third_party "${NDI_SDK_DIR}/Include")
+target_compile_definitions(switcher PRIVATE EASYSWITCHER_VERSION="${EASYSWITCHER_VERSION}")
 target_compile_definitions(switcher PRIVATE _WIN32_WINNT=0x0A00 NOMINMAX _CRT_SECURE_NO_WARNINGS)
 if(MSVC)
   target_compile_options(switcher PRIVATE /utf-8)
@@ -77,6 +84,52 @@ if(SPOUT_SDK_DIR)
   target_link_libraries(spout_dx PUBLIC d3d11 dxgi shlwapi version winmm)
   target_link_libraries(switcher PRIVATE spout_dx)
   target_compile_definitions(switcher PRIVATE HAVE_SPOUT)
+endif()
+
+# EasyAVoIP inputs, outputs and patching (optional): point EASYAVOIP_DIR at the EasyAVOIP repository. Defaults to the
+# one next to this repository when it is there. Its library is built in, with the Windows encoder's source for H.265,
+# and FFmpeg's libraries (EASYAVOIP_FFMPEG_DIR, a shared build with headers) go next to the program.
+set(_avoip_default "")
+if(EXISTS "${CMAKE_SOURCE_DIR}/../EasyAVOIP/lib/CMakeLists.txt")
+  get_filename_component(_avoip_default "${CMAKE_SOURCE_DIR}/../EasyAVOIP" ABSOLUTE)
+endif()
+set(EASYAVOIP_DIR "${_avoip_default}" CACHE PATH "EasyAVOIP repository (contains lib/ and encoder/). Optional.")
+set(AVOIP_DLLS "")
+if(EASYAVOIP_DIR)
+  set(EASYAVOIP_FFMPEG_DIR "${EASYAVOIP_DIR}/encoder/third_party/ffmpeg" CACHE PATH
+      "FFmpeg shared build (with include/, lib/ and bin/) for EasyAVoIP")
+  if(NOT EXISTS "${EASYAVOIP_FFMPEG_DIR}/include/libavcodec/avcodec.h")
+    message(FATAL_ERROR
+      "FFmpeg was not found in ${EASYAVOIP_FFMPEG_DIR}. Run EasyAVOIP's encoder/get-ffmpeg.ps1 once, or build without "
+      "EasyAVoIP (-DEASYAVOIP_DIR=).")
+  endif()
+  if(MSVC AND EASYSWITCHER_STATIC_CRT)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  endif()
+  add_subdirectory("${EASYAVOIP_DIR}/lib" easyavoip EXCLUDE_FROM_ALL)
+  # Both programs carry cpp-httplib: a name of its own keeps the library's copy apart, whatever the versions.
+  target_compile_definitions(easyavoip PRIVATE httplib=eav_httplib EASYAVOIP_VERSION="${EASYSWITCHER_VERSION}")
+
+  # What uses the library's and the encoder's own headers, whose names clash with some of the switcher's
+  set(_enc "${EASYAVOIP_DIR}/encoder/src")
+  add_library(avoip_media STATIC src/avoip_media.cpp "${_enc}/encoder.cpp" "${_enc}/gpu.cpp" "${_enc}/util.cpp")
+  target_include_directories(avoip_media PRIVATE src "${_enc}" third_party)
+  target_include_directories(avoip_media SYSTEM PUBLIC "${EASYAVOIP_FFMPEG_DIR}/include")
+  target_compile_definitions(avoip_media PRIVATE _WIN32_WINNT=0x0A00 NOMINMAX UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+  target_link_libraries(avoip_media PUBLIC easyavoip "${EASYAVOIP_FFMPEG_DIR}/lib/avcodec.lib"
+    "${EASYAVOIP_FFMPEG_DIR}/lib/avutil.lib" d3d11 dxgi d3dcompiler shell32 ole32 avrt)
+  if(MSVC)
+    target_compile_options(avoip_media PRIVATE /utf-8)
+  endif()
+  target_link_libraries(switcher PRIVATE avoip_media)
+  target_compile_definitions(switcher PRIVATE HAVE_EASYAVOIP)
+  set_source_files_properties(src/avoip.cpp PROPERTIES COMPILE_DEFINITIONS "httplib=eav_httplib"
+    INCLUDE_DIRECTORIES "${EASYAVOIP_DIR}/lib/src;${_enc}")
+
+  file(GLOB AVOIP_DLLS "${EASYAVOIP_FFMPEG_DIR}/bin/avcodec-*.dll" "${EASYAVOIP_FFMPEG_DIR}/bin/avutil-*.dll"
+       "${EASYAVOIP_FFMPEG_DIR}/bin/swresample-*.dll")
+  add_custom_command(TARGET switcher POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${AVOIP_DLLS} $<TARGET_FILE_DIR:switcher> VERBATIM)
 endif()
 
 if(DECKLINK_SDK_DIR)
@@ -139,6 +192,7 @@ endif()
 # (this is what package.ps1 and the installer use).
 install(TARGETS switcher RUNTIME DESTINATION .)
 install(FILES "${NDI_SDK_DIR}/Bin/x64/Processing.NDI.Lib.x64.dll" DESTINATION .)
+install(FILES ${AVOIP_DLLS} DESTINATION .)
 install(DIRECTORY web DESTINATION .)
 if(FFMPEG_EXE)
   install(PROGRAMS "${FFMPEG_EXE}" DESTINATION . RENAME ffmpeg.exe)

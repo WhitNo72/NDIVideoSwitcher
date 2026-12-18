@@ -27,6 +27,7 @@ inline uint64_t nextFrameId() {
 struct Frame {
   int w = 0, h = 0;
   bool alpha = false;  // the source carried real alpha (NDI BGRA)
+  bool premul = false;  // with alpha: the colours are already multiplied by it (EasyAVoIP)
   uint64_t id = 0;     // unique per frame; the GPU texture cache key
   std::vector<uint8_t> px;
 };
@@ -47,6 +48,7 @@ class FramePool {
     for (auto& f : pool_)
       if (f.use_count() == 1) {
         f->alpha = false;
+        f->premul = false;
         f->id = nextFrameId();
         return f;
       }

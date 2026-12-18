@@ -5,13 +5,15 @@ A small NDI video switcher for Windows 11, in the spirit of the Vizrt Mini S, co
 ## Features
 
 - **8 inputs and 2 mixes** by default, adjustable up to **32 inputs and 8 mixes**.
-- **Inputs** from NDI, a **USB camera or capture device**, an **RTMP / SRT stream** or **Spout**, each with video and stereo audio.
+- **Inputs** from NDI, a **USB camera or capture device**, an **RTMP / SRT stream**, **EasyAVoIP** or **Spout**, each with video and stereo audio (Spout: video only).
 - **Independent mixes**, each with:
   - program and preview, CUT, AUTO (dissolve or wipe) and fade to black;
   - its own resolution, frame rate and **Blackmagic DeckLink** card (with embedded audio);
   - an **NDI output** (`EASYSWITCHER MIX 1`, `EASYSWITCHER MIX 2`, ...);
+  - an **EasyAVoIP output** (H.265, low delay) for Raspberry Pi decoders behind screens and for other switchers;
   - optional **streaming** (YouTube, Facebook, any RTMP / SRT server) and **recording** to a file;
   - optionally shown full screen, with its sound, on a **screen plugged into the PC's graphics card** (HDMI, DisplayPort).
+- **EasyAVoIP patching** built into the web page: choose which source every decoder and switcher input on the network shows.
 - **Lower third**: a name-and-title strap, your own PNG graphics, or any video input. Each mix shows or hides it on its own.
 - **Downstream key** on each mix, from any input that carries alpha.
 - **Audio mixer** with a strip for every input, audio-follow-video, lip-sync delay and a limiter on every mix.
@@ -26,6 +28,7 @@ A small NDI video switcher for Windows 11, in the spirit of the Vizrt Mini S, co
 - [Inputs](#inputs)
 - [Number of inputs and mixes](#number-of-inputs-and-mixes)
 - [Outputs](#outputs)
+- [EasyAVoIP patching](#easyavoip-patching)
 - [Lower third](#lower-third)
 - [Downstream key](#downstream-key)
 - [Audio mixer](#audio-mixer)
@@ -78,7 +81,8 @@ The web page has one tab per job:
 | **Switcher** | program and preview monitors, the buses, CUT / AUTO, transitions, FTB, LT, key, mute and REC for each mix |
 | **Audio** | the mixing console |
 | **Inputs** | what feeds each input, scaling, external audio inputs, network adapter and NDI discovery |
-| **Outputs** | the format, DeckLink card and NDI output of each mix, the number of inputs and mixes, streaming and recording |
+| **Outputs** | the format, DeckLink card and NDI output of each mix, EasyAVoIP, the number of inputs and mixes, streaming and recording |
+| **Patching** | which EasyAVoIP source each decoder and switcher input shows |
 | **Lower third** | setting up the lower third and putting it on air |
 
 ## Inputs
@@ -88,9 +92,10 @@ On the **Inputs** tab, each input has a card. Set its **Source** to one of these
 - **NDI**: a source on the network.
 - **USB camera / capture device**: see below.
 - **RTMP / SRT stream**: see below.
+- **EasyAVoIP**: see below.
 - **Spout**: see below.
 
-Starting a camera, stream or Spout takes the input over from NDI. Choosing an NDI source again stops it. An input that carries alpha can be used as a [downstream key](#downstream-key) or as the [lower third](#lower-third).
+Starting a camera, stream, EasyAVoIP source or Spout takes the input over from NDI. Choosing an NDI source again stops it. An input that carries alpha can be used as a [downstream key](#downstream-key) or as the [lower third](#lower-third).
 
 **NDI discovery:** NDI normally finds sources on the same network by itself. If a device is missing from the lists, type its IP address in the **NDI discovery** panel (separate several with commas) and the switcher asks it directly. This also works across subnets. Leave **NDI groups** empty unless the device sends in a group other than "public".
 
@@ -113,6 +118,16 @@ Windows must let desktop programs use cameras: **Settings > Privacy & security >
 - **Pull**: the switcher plays from a server: `rtmp://`, `rtmps://` or `srt://`.
 
 Choose the picture size and frame rate the stream is converted to, and whether to use its sound. A listening input that was running when the program closed starts again with it.
+
+### EasyAVoIP
+
+EasyAVoIP sources on the network come from the EasyAVoIP encoder (a PC's screen, a program or Spout) and from the mixes of EasySwitchers. Choose one as the **EasyAVoIP source** on the input's card, or patch it on the [Patching](#easyavoip-patching) tab.
+
+- **Delay**: the graphics card decodes each picture as soon as it has arrived, and nothing is buffered to smooth it. That suits a wired gigabit network; on Wi-Fi expect uneven motion.
+- **Alpha**: if the source carries alpha, the input can be used as a [downstream key](#downstream-key) or as the [lower third](#lower-third). Untick **Alpha** to ignore it and save decoding.
+- **Unicast or multicast**: chosen automatically from what the source offers.
+- The choice is saved, and the input connects again by itself when the source or the program comes back.
+- If the source disappears, the input does what is set for it under its settings on the Patching tab: keep the last picture, or black.
 
 ### Spout
 
@@ -162,6 +177,19 @@ For example, mix 1 can be 1080p29.97 on a DeckLink card for the main screen whil
 - **DeckLink** supports 1280 × 720, 1920 × 1080 and 3840 × 2160 at standard frame rates, as far as the card allows (a Mini Monitor HD is HD only). At any other size the mix runs NDI-only and the card shows "not running". Each mix is clocked by its own card, so mixes with different frame rates do not interfere.
 - **NDI output off** saves network bandwidth and processor time for a mix that is only needed on its DeckLink card, in a stream or in a recording. It takes effect at once without restarting the mix. The Switcher tab shows `NDI: off` for that mix.
 - Command-line options (`--width`, `--height`, `--fps`, `--name`, `--decklink`) override the saved settings when given, so leave them off if you want the web page to be in control.
+
+### EasyAVoIP output
+
+Every mix is offered on the network as an **EasyAVoIP** source (H.265 video with the mix's sound), for EasyAVoIP decoders such as a Raspberry Pi behind a screen, and for other EasySwitchers. Use the [Patching](#easyavoip-patching) tab to choose where it is shown. The **EasyAVoIP** panel on the **Outputs** tab has, for each mix:
+
+- **On or off**. Nothing is encoded while nobody is watching, so it can stay on.
+- **Bitrate**: automatic from the size and frame rate, or a number of your own.
+- **Multicast**: one copy on the network for any number of receivers. The network switches need IGMP snooping, otherwise the stream goes to every port.
+- Who is receiving it, the encoder in use, and how long a picture takes from the mix to the network.
+
+The graphics card encodes the picture straight from the mix (Intel Quick Sync, NVIDIA NVENC or AMD AMF). If it cannot, the processor does it (x265), which is much heavier.
+
+**A higher mix frame rate means less delay**, because each stage waits for the next picture: at 60 fps that wait is half as long as at 29.97. As a guide, on a laptop with Intel graphics, a 720p60 source took about 15 ms to show as an input, 30 ms to reach the program of a 1080p60 mix, and 45 ms to come back in over EasyAVoIP as another input. A decoder and its screen add their own delay.
 
 ### Streaming
 
@@ -228,6 +256,19 @@ Good to know:
 - **Use a wired connection.** Over Wi-Fi the clock cannot be followed and most packets are lost; the panel says so.
 - The switcher's own AES67 streams are left out of the AES67 list on the Inputs tab, so a mix cannot be fed back into itself.
 - Only the start of the PTP exchange is used (no delay measurement). On a wired network that is accurate to well under a millisecond, which is plenty for Dante's latency settings.
+
+## EasyAVoIP patching
+
+The **Patching** tab is the EasyAVoIP controller, built into the switcher. It finds every EasyAVoIP device on the network: encoders, decoders, and the mixes and inputs of every EasySwitcher. There is nothing to install for it, and it can be used alongside the separate EasyAVoIP controller, because the devices themselves remember their patches.
+
+- **Grid**: sources along one side, outputs along the other. Click a crossing to patch that source to that output. The first column, **Nothing**, clears it. The list view shows the same thing as a menu for each output.
+- **This switcher** marks its own two devices: *EasySwitcher mixes*, which holds the sources, and *EasySwitcher inputs*, where patching a source does the same as choosing it on the Inputs tab.
+- Each output's settings, such as sound volume, mute and delay, and what it does when its source disappears, can be changed here too.
+- **A device that is not found** (on another subnet, for example) can be added by its address.
+
+**Network:** devices find each other with mDNS (UDP port 5353). The switcher's own devices use TCP ports **8792** (mixes) and **8793** (inputs), or any free port if those are taken. `switcher.exe` must be allowed through the firewall. The protocol has no password: anyone who can reach these devices, or the switcher's web page, can change the patching, so keep it on a network you trust.
+
+**Versions:** EasyAVoIP decoders, encoders and controllers should be at version 0.1.2 or newer. Older ones leave out sources at 23.976, 29.97 and 59.94 fps, so they do not see a mix at those rates.
 
 ## Lower third
 
@@ -405,6 +446,7 @@ All POST bodies are JSON, and every call returns the full state. Mixes are numbe
 | `POST /api/mix/{m}/dsk` | `{"input":5}` sets the key source; `{"on":true\|false\|"toggle"}` switches it; `{}` toggles |
 | `POST /api/mix/{m}/audio` | `{"volume":0..4}`, `{"mute":true\|false\|"toggle"}`, `{"delayMs":0..500}`; `{}` toggles mute |
 | `POST /api/mix/{m}/aes67` | `{"on":true\|false\|"toggle","name","address":"239.69.200.1","port":5004}`, any subset; saved, and started again at start-up while on. `name` `""` = the NDI name. Each mix in the state has `aes67` (`on`, `sendName`, `state`: `off`\|`waiting`\|`live`, `error`, `ip`, `ptp`, `gm`) |
+| `POST /api/mix/{m}/avoip` | `{"on":true\|false\|"toggle","bitrateKbps":0\|500..160000,"multicast":true\|false}`, any subset; saved. `bitrateKbps` 0 = automatic. Each mix in the state has `avoip` (`state`, `encoder`, `ms`, `fps`, `receivers`, `error`, ...) |
 | `POST /api/mix/{m}/record` | `{"action":"start"\|"stop"\|"toggle","folder","format":"mp4"\|"mov"\|"mkv","encoder":"x264"\|"nvenc"\|"qsv"\|"amf","bitrateKbps","audioKbps"}`. Without `action` it only saves the settings. Each mix in the state has `record` (`active`, `seconds`, `file`, `error`, ...) |
 | `POST /api/mix/{m}/stream` | `{"action":"start"\|"stop"\|"toggle","url","key","encoder","bitrateKbps","height","keyintSec","audioKbps"}`, any subset; settings are remembered. The key is never returned. Each mix in the state has `stream` (`state`, `error`, ...) |
 | `POST /api/lt` | `{"line1","line2","accent","bg","text","bgAlpha","position":"left"\|"right","marginX","marginBottom","graphic":"file.png","mode":"strap"\|"fullscreen","input":0..}`. `"input"` above 0 makes that video input the lower third; `"graphic":""` with `"input":0` is the text strap |
@@ -414,6 +456,7 @@ All POST bodies are JSON, and every call returns the full state. Mixes are numbe
 | `POST /api/input/{n}` | `{"label","source","fit":"fit"\|"fill"\|"stretch"\|"blur","blur":0..100,"gain":0..4,"pan":-1..1,"mute":true\|false\|"toggle","chan":"auto"\|"1"\|"2"\|"3-4"\|"5-6"\|"7-8","delayMs":0..500,"route":{"1":"afv"\|"on"\|"off"}}` |
 | `POST /api/input/{n}/usb` | `{"action":"start"\|"stop","id","width","height","fps","mirror","audioId"}`. `width` / `height` / `fps` 0 = automatic; `audioId` `""` = no sound. Cameras are listed in the state as `usbCameras`, sound devices as `audioDevices` |
 | `POST /api/input/{n}/rtmp` | `{"action":"start"\|"stop","mode":"listen"\|"pull","port","path","url","width","height","fps","audio"}` |
+| `POST /api/input/{n}/avoip` | `{"action":"start"\|"stop","senderId","sourceId","transport":"auto"\|"unicast"\|"multicast","alpha":true\|false}`. Sources are listed in the state as `avoip.sources`. Each input in the state has `avoip` (`state`, `ms`, `fps`, `lost`, `error`, ...) |
 | `POST /api/input/{n}/spout` | `{"action":"start"\|"stop","name","alpha","flip"}` |
 | `POST /api/ext/{1..4}` | external audio input: `{"label","device","chans":"1-2"\|"3","gain","pan","mute","delayMs","route":{"1":"afv"},"follow":0..}` |
 | `GET /api/meters` | audio peaks: `{"inputs":[[l,r]...],"mixes":[[l,r,limiterDb]...]}`; poll about 10 times a second |
@@ -423,6 +466,7 @@ All POST bodies are JSON, and every call returns the full state. Mixes are numbe
 | `POST /api/layout` | `{"inputs":1..32,"mixes":1..8}`, used from the next start. `state.layout` has the numbers in use, the saved ones and `restartNeeded` |
 | `POST /api/display` | `{"id":"<id from state.displays.screens>","show":""\|"multiview"\|"mix:1".."mix:8","sound":"<id from state.displays.soundDevices>"\|""}`: what a screen of this PC shows, and where a mix's sound plays (leave `sound` out to keep it). Each screen in the state has `number`, `name`, `width`, `height`, `hz`, `primary`, `connected`, `show`, `status`, `sound`, `soundStatus` and `suggestedSound` |
 | `POST /api/display/identify` | shows each screen's number on it for a few seconds |
+| `/api/avoip/...` | the EasyAVoIP controller behind the Patching tab: `GET state`, `PUT` / `DELETE` `devices/{d}/outputs/{o}/route`, and so on, the same calls as the separate controller's `/api/...`. A `POST` here must be sent as `application/json` |
 | `POST /api/restart` | restarts the program with the same command line (the outputs come back after a few seconds) |
 | `GET /api/thumb/{pgm\|pvw\|in}/{n}?w=320&q=60` | JPEG preview, 16:9; `w` 64-1280, `q` 20-95 |
 
@@ -430,7 +474,7 @@ Quick test: `curl -X POST http://localhost:8080/api/mix/1/lt` toggles the lower 
 
 ## Building from source
 
-You need Visual Studio 2026 with the C++ desktop tools, CMake and the NDI 6 SDK. The DeckLink SDK is optional.
+You need Visual Studio 2026 with the C++ desktop tools, CMake and the NDI 6 SDK. The DeckLink SDK and EasyAVoIP are optional.
 
 From a **Developer PowerShell for VS** window (so `cl.exe` and `midl.exe` are on the path):
 
@@ -441,6 +485,7 @@ cmake --build build --config Release
 
 - `DECKLINK_SDK_DIR`: the SDK folder that contains `DeckLinkAPI.idl`. Leave it out to build without DeckLink output.
 - `SPOUT_SDK_DIR`: the Spout2 source folder; defaults to `./Spout2-master` when it exists. Without it, Spout inputs are not available.
+- `EASYAVOIP_DIR`: the EasyAVOIP repository; defaults to `../EasyAVOIP` when it exists. Run its `encoder/get-ffmpeg.ps1` once first, for the FFmpeg libraries it uses. `-DEASYAVOIP_DIR=` builds without EasyAVoIP. `EASYAVOIP_FFMPEG_DIR` points to another shared FFmpeg build (with `include`, `lib` and `bin`), for example an LGPL one, which only loses encoding on the processor (x265).
 - `ffmpeg.exe` in the project folder is copied next to the program.
 - The program's icon is `res\app.ico`, drawn by `res\make-icon.ps1`. The window draws the same picture in code (`makeIcon` in `src\host_ui.cpp`).
 - `switcher.exe` is a windowed program, so nothing is printed to the terminal it is started from: the output is in the window's log and in `switcher.log`.
@@ -457,7 +502,7 @@ build\Release\switcher.exe --port 8080 --fps 29.97 --decklink 0,1
 powershell.exe -ExecutionPolicy Bypass -File "./package.ps1"
 ```
 
-This builds the program and makes the installer and the portable package. They include DeckLink output (from `./decklink_gen`), the Spout input (from `./Spout2-master`) and `ffmpeg.exe` (from `./ffmpeg.exe`), so streaming, recording and Spout work with nothing else to install. Use `-DeckLink`, `-Spout` and `-Ffmpeg` to take them from somewhere else.
+This builds the program and makes the installer and the portable package. They include DeckLink output (from `./decklink_gen`), the Spout input (from `./Spout2-master`), EasyAVoIP (from `../EasyAVOIP`) and `ffmpeg.exe` (from `./ffmpeg.exe`), so streaming, recording, EasyAVoIP and Spout work with nothing else to install. Use `-DeckLink`, `-Spout`, `-EasyAvoip` and `-Ffmpeg` to take them from somewhere else.
 
 The files are `EasySwitcher-Setup-<version>.exe` and `EasySwitcher-portable-<version>.zip`, in `dist`.
 
