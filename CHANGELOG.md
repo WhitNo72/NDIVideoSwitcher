@@ -18,6 +18,14 @@ EasySwitcher was called **Mini Switcher** before 2.0.0, and the entries below 2.
 | 1.1.0 | 2.0.0 |
 | 1.0.0 | 1.0.0 |
 
+## [2.1.2] - 2026-12-19
+
+### Fixed
+
+- **Recordings and streams have sound again.** With the `ffmpeg.exe` that comes with EasySwitcher, recordings and RTMP and SRT streams carried silence instead of the mix's sound. Sound and picture now share one timeline and stay in step from the first moment.
+- **Stopping a recording takes a moment, and the file is complete.** It took about 20 seconds, and the end was cut off.
+- When the encoder cannot keep up, a recording or stream repeats a picture; the sound stays whole.
+
 ## [2.1.1] - 2026-12-19
 
 ### Changed
@@ -223,6 +231,7 @@ First release.
 - Multiview, web interface, REST API and a Bitfocus Companion module.
 - Windows installer built with `package.ps1`.
 
+[2.1.2]: ../../compare/v2.1.1...v2.1.2
 [2.1.1]: ../../compare/v2.1.0...v2.1.1
 [2.1.0]: ../../compare/v2.0.0...v2.1.0
 [2.0.0]: ../../compare/v1.8.1...v2.0.0

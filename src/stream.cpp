@@ -53,6 +53,9 @@ void closeSock(sock_t s) {
 void shutSock(sock_t s) {
   if (s != kBad) shutdown(s, SD_BOTH);
 }
+void endSend(sock_t s) {  // the other side reads what was sent, then the end
+  if (s != kBad) shutdown(s, SD_SEND);
+}
 void noInherit(sock_t s) { SetHandleInformation((HANDLE)s, HANDLE_FLAG_INHERIT, 0); }
 const int kSendFlags = 0;
 #else
@@ -68,6 +71,9 @@ void closeSock(sock_t s) {
 }
 void shutSock(sock_t s) {
   if (s != kBad) shutdown(s, SHUT_RDWR);
+}
+void endSend(sock_t s) {
+  if (s != kBad) shutdown(s, SHUT_WR);
 }
 void noInherit(sock_t) {}
 const int kSendFlags = MSG_NOSIGNAL;
@@ -359,10 +365,21 @@ struct StreamOut::Impl {
   Proc proc;
   sock_t vl = kBad, al = kBad, vc = kBad, ac = kBad;
   std::atomic<bool> stopFlag{false}, running{false};
+  std::atomic<int> sending{0};  // how many of the two connections still have something to send
   std::thread tConn, tVideo, tErr;
   std::mutex m;
   std::condition_variable cv;
-  FramePtr vpend;
+  // Picture and sound share one timeline, counted in sound samples from the moment ffmpeg reads both. The sound goes
+  // complete, so ffmpeg can count it; a picture carries its time, so one that is missed only means that ffmpeg
+  // repeats the one before it.
+  bool counting = false;
+  int64_t samples = 0;  // sound accepted so far
+  struct Picture {
+    FramePtr f;
+    int64_t number;  // on the timeline, in frames from 0
+  };
+  std::deque<Picture> vq;
+  int64_t lastNumber = -1;
   std::deque<std::vector<float>> aq;
   size_t aqSamples = 0;
   StreamStatus st;
@@ -408,17 +425,20 @@ struct StreamOut::Impl {
 
   void videoLoop() {
     const size_t bytes = (size_t)fmt.w * fmt.h * 4;
-    while (!stopFlag) {
-      FramePtr f;
+    const std::string head = mkvHeader(fmt);
+    if (!sendAll(vc, (const uint8_t*)head.data(), head.size())) return;
+    for (;;) {
+      Picture p;
       {
         std::unique_lock<std::mutex> l(m);
-        cv.wait(l, [&] { return vpend || stopFlag; });
-        if (stopFlag) return;
-        f = std::move(vpend);
-        vpend.reset();
+        cv.wait(l, [&] { return !vq.empty() || stopFlag; });
+        if (vq.empty()) return;  // stopping, and all is sent
+        p = std::move(vq.front());
+        vq.pop_front();
       }
-      if (!f || f->px.size() != bytes) continue;
-      if (!sendAll(vc, f->px.data(), bytes)) return;
+      if (p.f->px.size() != bytes) continue;
+      const std::string ph = mkvPictureHeader(fmt, p.number, bytes);
+      if (!sendAll(vc, (const uint8_t*)ph.data(), ph.size()) || !sendAll(vc, p.f->px.data(), bytes)) return;
     }
   }
 
@@ -426,20 +446,31 @@ struct StreamOut::Impl {
     auto alive = [&] { return proc.alive(); };
     vc = acceptWait(vl, stopFlag, alive, 20000);
     if (vc == kBad) return;
-    tVideo = std::thread([this] { videoLoop(); });  // video must flow before ffmpeg opens its second input
+    sending = 1;
+    tVideo = std::thread([this] {  // a picture must arrive before ffmpeg opens its second input
+      videoLoop();
+      endSend(vc);
+      sending--;
+    });
     ac = acceptWait(al, stopFlag, alive, 20000);
     if (ac == kBad) return;
     {
       std::lock_guard<std::mutex> l(m);
-      aq.clear();  // start from the present, not from sound that piled up while connecting
-      aqSamples = 0;
+      counting = true;
     }
-    while (!stopFlag) {
+    sending++;
+    soundLoop();
+    endSend(ac);
+    sending--;
+  }
+
+  void soundLoop() {
+    for (;;) {
       std::vector<float> chunk;
       {
         std::unique_lock<std::mutex> l(m);
         cv.wait(l, [&] { return !aq.empty() || stopFlag; });
-        if (stopFlag) return;
+        if (aq.empty()) return;  // stopping, and all is sent
         chunk = std::move(aq.front());
         aq.pop_front();
         aqSamples -= chunk.size();
@@ -482,9 +513,13 @@ bool StreamOut::start(const StreamSettings& s, const Format& f, std::string& err
   d.fmt = f;
   d.stopFlag = false;
   d.lastErr.clear();
-  d.vpend.reset();
+  d.vq.clear();
+  d.lastNumber = -1;
   d.aq.clear();
   d.aqSamples = 0;
+  d.counting = false;
+  d.samples = 0;
+  d.sending = 0;
   d.st = StreamStatus();
   if (!d.proc.start(d.ffmpeg, args, why)) {
     closeSock(d.vl);
@@ -504,8 +539,16 @@ bool StreamOut::start(const StreamSettings& s, const Format& f, std::string& err
 void StreamOut::stop() {
   Impl& d = *p_;
   if (!d.proc.started && !d.tErr.joinable() && !d.tConn.joinable()) return;
-  d.stopFlag = true;
+  {
+    std::lock_guard<std::mutex> l(d.m);
+    d.stopFlag = true;
+  }
   d.cv.notify_all();
+  // What is queued still goes out, so the end is complete; normally that takes a moment.
+  const auto t0 = Clock::now();
+  const auto patience = std::chrono::milliseconds(isRecording(d.cfg) ? 10000 : 1500);
+  while (d.sending > 0 && d.proc.alive() && Clock::now() - t0 < patience)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
   shutSock(d.vc);
   shutSock(d.ac);
   if (d.tConn.joinable()) d.tConn.join();
@@ -527,10 +570,18 @@ void StreamOut::stop() {
 bool StreamOut::running() { return p_->running.load() && p_->proc.started; }
 
 void StreamOut::pushVideo(FramePtr f) {
-  if (!p_->running) return;
+  if (!p_->running || !f) return;
   {
-    std::lock_guard<std::mutex> l(p_->m);
-    p_->vpend = std::move(f);
+    Impl& d = *p_;
+    std::lock_guard<std::mutex> l(d.m);
+    if (d.stopFlag) return;
+    // ffmpeg needs one picture before it opens the sound. After that, this is the one of the sound just pushed.
+    const int64_t den = (int64_t)kAudioRate * d.fmt.fpsD;
+    const int64_t number = d.counting ? (d.samples * d.fmt.fpsN + den / 2) / den - 1 : 0;
+    if (number <= d.lastNumber) return;
+    if (d.vq.size() >= 4) d.vq.pop_back();  // ffmpeg is behind
+    d.vq.push_back({std::move(f), number});
+    d.lastNumber = number;
   }
   p_->cv.notify_all();
 }
@@ -543,13 +594,15 @@ void StreamOut::pushAudio(const float* l, const float* r, int n) {
     c[(size_t)i * 2 + 1] = r[i];
   }
   {
-    std::lock_guard<std::mutex> g(p_->m);
-    p_->aqSamples += c.size();
-    p_->aq.push_back(std::move(c));
-    while (p_->aqSamples > (size_t)kAudioRate * 2 && !p_->aq.empty()) {  // more than a second behind: drop the oldest
-      p_->aqSamples -= p_->aq.front().size();
-      p_->aq.pop_front();
-    }
+    Impl& d = *p_;
+    std::lock_guard<std::mutex> g(d.m);
+    if (d.stopFlag || !d.counting) return;
+    // 20 s behind (no connection, or an encoder that is far too slow): leave out sound and picture until it moves on.
+    // x264 looking ahead also keeps the sound waiting, for up to about 3 s.
+    if (d.aqSamples > (size_t)kAudioRate * 2 * 20) return;
+    d.samples += n;
+    d.aqSamples += c.size();
+    d.aq.push_back(std::move(c));
   }
   p_->cv.notify_all();
 }

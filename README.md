@@ -510,7 +510,7 @@ To build the Companion module package, see [Build the package from source](#buil
 
 ### Release numbers
 
-Releases are numbered `MAJOR.MINOR.PATCH` and tagged `v<version>`, for example `v2.1.1`:
+Releases are numbered `MAJOR.MINOR.PATCH` and tagged `v<version>`, for example `v2.1.2`:
 
 - **MAJOR**: something an existing setup has to act on, such as a removed setting or a changed REST call.
 - **MINOR**: new features. Existing setups carry on as they are.

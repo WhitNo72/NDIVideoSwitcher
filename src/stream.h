@@ -29,7 +29,7 @@ class StreamOut {
   bool start(const StreamSettings& s, const Format& f, std::string& error);
   void stop();
   bool running();  // started and ffmpeg is still alive
-  void pushVideo(FramePtr f);  // never blocks: if ffmpeg is behind, older pending frames are dropped
+  void pushVideo(FramePtr f);  // never blocks; call it after the pushAudio of the same moment
   void pushAudio(const float* l, const float* r, int n);
   StreamStatus status();
 

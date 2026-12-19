@@ -86,11 +86,46 @@ inline void streamOutputSize(const StreamSettings& s, const Format& f, int& w, i
   h += h & 1;
 }
 
+// ---- the mix's pictures for ffmpeg, as a Matroska stream of raw BGRA pictures with their times
+inline std::string mkvElement(uint32_t id, const std::string& data, uint64_t extra = 0) {  // extra: bytes sent after it
+  std::string s;
+  for (int i = 3; i >= 0; i--)
+    if (id >> (8 * i)) s.push_back((char)(id >> (8 * i)));
+  const uint64_t n = data.size() + extra;
+  s.push_back(1);  // the size, in 7 bytes
+  for (int i = 6; i >= 0; i--) s.push_back((char)(n >> (8 * i)));
+  return s + data;
+}
+inline std::string mkvNumber(uint32_t id, uint64_t v) {
+  std::string d;
+  for (int i = 7; i >= 0; i--) d.push_back((char)(v >> (8 * i)));
+  return mkvElement(id, d);
+}
+const int kMkvTicks = 100000;  // per second
+inline std::string mkvHeader(const Format& f) {
+  const std::string video = mkvNumber(0xB0, (uint64_t)f.w) + mkvNumber(0xBA, (uint64_t)f.h) + mkvElement(0x2EB524, "BGRA");
+  const std::string track = mkvNumber(0xD7, 1) + mkvNumber(0x73C5, 1) + mkvNumber(0x83, 1) +
+                            mkvElement(0x86, "V_UNCOMPRESSED") +
+                            mkvNumber(0x23E383, (uint64_t)(1000000000LL * f.fpsD / f.fpsN)) + mkvElement(0xE0, video);
+  return mkvElement(0x1A45DFA3, mkvElement(0x4282, "matroska") + mkvNumber(0x4287, 4) + mkvNumber(0x4285, 2)) +
+         std::string("\x18\x53\x80\x67\x01\xFF\xFF\xFF\xFF\xFF\xFF\xFF", 12) +  // a segment without an end
+         mkvElement(0x1549A966, mkvNumber(0x2AD7B1, 1000000000 / kMkvTicks) + mkvElement(0x4D80, "EasySwitcher") +
+                                    mkvElement(0x5741, "EasySwitcher")) +
+         mkvElement(0x1654AE6B, mkvElement(0xAE, track));
+}
+// What goes before the `bytes` of picture `number` (from 0): a cluster of its own.
+inline std::string mkvPictureHeader(const Format& f, int64_t number, size_t bytes) {
+  const std::string time = mkvNumber(0xE7, (uint64_t)((number * kMkvTicks * f.fpsD + f.fpsN / 2) / f.fpsN));
+  const std::string block = mkvElement(0xA3, std::string("\x81\x00\x00\x80", 4), bytes);
+  return mkvElement(0x1F43B675, time + block, bytes);
+}
+
 inline std::string frameRateText(const Format& f) { return std::to_string(f.fpsN) + "/" + std::to_string(f.fpsD); }
 
-// ffmpeg arguments (without the program name). The mix's picture arrives as raw BGRA frames on `videoPipe` and its
-// sound as raw 48 kHz stereo float samples on `audioPipe`; both are timestamped when they arrive, and ffmpeg
-// keeps a constant frame rate and a gap-free audio track from that.
+// ffmpeg arguments (without the program name). The mix's picture arrives as raw BGRA frames with their times
+// (mkvHeader) on `videoPipe` and its sound as raw 48 kHz stereo float samples on `audioPipe`. Both start at 0, and the
+// sound is complete, so ffmpeg takes its time from counting it. (Not from its clock: it reads the sound late at times, and what it then makes of the clock's
+// times is hours of silence, which also keeps it from ending.)
 inline std::vector<std::string> buildFfmpegArgs(const StreamSettings& s, const Format& f, const std::string& videoPipe,
                                                 const std::string& audioPipe, std::string* error) {
   const std::string bad = validateStream(s, f);
@@ -112,15 +147,10 @@ inline std::vector<std::string> buildFfmpegArgs(const StreamSettings& s, const F
   };
   add({"-hide_banner", "-nostdin", "-loglevel", "warning", "-stats", "-stats_period", "2"});
   // inputs
-  add({"-fflags", "nobuffer", "-probesize", "32", "-analyzeduration", "0", "-f", "rawvideo", "-pix_fmt", "bgra"});
-  a.push_back("-video_size");
-  a.push_back(std::to_string(f.w) + "x" + std::to_string(f.h));
-  a.push_back("-framerate");
-  a.push_back(frameRateText(f));
-  add({"-use_wallclock_as_timestamps", "1", "-i"});
+  add({"-fflags", "nobuffer", "-probesize", "32", "-analyzeduration", "0", "-f", "matroska"});
+  a.push_back("-i");
   a.push_back(videoPipe);
-  add({"-fflags", "nobuffer", "-probesize", "32", "-analyzeduration", "0", "-f", "f32le", "-ar", "48000", "-ac", "2",
-       "-use_wallclock_as_timestamps", "1", "-i"});
+  add({"-fflags", "nobuffer", "-probesize", "32", "-analyzeduration", "0", "-f", "f32le", "-ar", "48000", "-ac", "2", "-i"});
   a.push_back(audioPipe);
   add({"-map", "0:v:0", "-map", "1:a:0"});
   // picture: scale to the stream size, Rec.709 colours, 4:2:0, constant frame rate
@@ -145,8 +175,7 @@ inline std::vector<std::string> buildFfmpegArgs(const StreamSettings& s, const F
     a.insert(a.end(), {"-b:v", b, "-maxrate", b, "-bufsize", buf, "-g", g});
   }
   add({"-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"});
-  // sound: AAC, with gaps filled so it never drifts from the picture
-  add({"-af", "aresample=async=1:first_pts=0", "-c:a", "aac"});
+  add({"-c:a", "aac"});
   a.insert(a.end(), {"-b:a", std::to_string(s.audioKbps) + "k"});
   add({"-ar", "48000", "-ac", "2"});
   // output
