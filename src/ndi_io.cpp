@@ -227,6 +227,8 @@ NdiSender::~NdiSender() {
   }
 }
 
+bool NdiSender::watched() { return s_ && NDIlib_send_get_no_connections(s_, 0) > 0; }
+
 void NdiSender::send(FramePtr fp) {
   if (!s_ || !fp) return;
   const Frame& f = *fp;

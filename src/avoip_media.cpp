@@ -329,11 +329,71 @@ float4 ps(V i) : SV_Target {
 }
 )";
 
-// Turns a decoded picture, with its alpha if it has one, into a BGRA frame in main memory.
+// A BGRA texture the painter draws into and the compositor reads.
+class SharedPicture : public GpuImage {
+ public:
+  explicit SharedPicture(std::shared_ptr<enc::Gpu> g) : g_(std::move(g)) {}
+  bool make(int w, int h) {
+    static std::atomic<uint64_t> uids{0};
+    D3D11_TEXTURE2D_DESC d{};
+    d.Width = UINT(w);
+    d.Height = UINT(h);
+    d.MipLevels = d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    d.SampleDesc.Count = 1;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    d.MiscFlags = D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
+    ComPtr<IDXGIResource> r;
+    if (FAILED(g_->dev->CreateTexture2D(&d, nullptr, &t_)) || FAILED(t_.As(&km)) || FAILED(t_.As(&r)) ||
+        FAILED(r->GetSharedHandle(&handle)) || FAILED(g_->dev->CreateRenderTargetView(t_.Get(), nullptr, &rtv)))
+      return false;
+    uid = ++uids;
+    w_ = w;
+    h_ = h;
+    return true;
+  }
+  const uint8_t* pixels(uint64_t id) override {
+    std::lock_guard<std::mutex> one(m_);
+    if (have_ == id) return px_.data();
+    std::lock_guard<std::recursive_mutex> lock(g_->mu);
+    ID3D11DeviceContext* c = g_->ctx.Get();
+    D3D11_TEXTURE2D_DESC d{};
+    t_->GetDesc(&d);
+    d.BindFlags = d.MiscFlags = 0;
+    d.Usage = D3D11_USAGE_STAGING;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> stage;
+    if (FAILED(g_->dev->CreateTexture2D(&d, nullptr, &stage)) || km->AcquireSync(0, 100) != S_OK) return nullptr;
+    c->CopyResource(stage.Get(), t_.Get());
+    km->ReleaseSync(0);
+    D3D11_MAPPED_SUBRESOURCE ms;
+    if (FAILED(c->Map(stage.Get(), 0, D3D11_MAP_READ, 0, &ms))) return nullptr;
+    const size_t row = size_t(w_) * 4;
+    px_.resize(row * size_t(h_));
+    for (int y = 0; y < h_; y++)
+      std::memcpy(px_.data() + size_t(y) * row, static_cast<const uint8_t*>(ms.pData) + size_t(y) * ms.RowPitch, row);
+    c->Unmap(stage.Get(), 0);
+    have_ = id;
+    return px_.data();
+  }
+  ComPtr<IDXGIKeyedMutex> km;
+  ComPtr<ID3D11RenderTargetView> rtv;
+
+ private:
+  const std::shared_ptr<enc::Gpu> g_;
+  ComPtr<ID3D11Texture2D> t_;
+  int w_ = 0, h_ = 0;
+  std::mutex m_;
+  uint64_t have_ = 0;  // the frame in px_
+  std::vector<uint8_t> px_;
+};
+
+// Turns a decoded picture, with its alpha if it has one, into a BGRA frame. It stays on the graphics card.
 class Painter {
  public:
-  bool init(enc::Gpu& g, std::string& err) {
-    g_ = &g;
+  bool init(std::shared_ptr<enc::Gpu> gpu, std::string& err) {
+    g_ = std::move(gpu);
+    enc::Gpu& g = *g_;
     auto v = enc::compileShader(kShader, "vs", "vs_5_0", err);
     auto p = enc::compileShader(kShader, "ps", "ps_5_0", err);
     if (!v || !p) return false;
@@ -354,7 +414,15 @@ class Painter {
   bool paint(const AVFrame* v, const AVFrame* a, FramePool& pool, std::shared_ptr<Frame>& out, std::string& err) {
     const int w = v->width & ~1, h = v->height & ~1;
     std::lock_guard<std::recursive_mutex> lock(g_->mu);
-    if (w < 16 || h < 16 || !size(w, h)) return err = "Could not make a picture of that size.", false;
+    const char* bad = "Could not make a picture of that size.";
+    if (w < 16 || h < 16) return err = bad, false;
+    out = pool.acquire(w, h, false);
+    if (!out->gpu) {
+      auto made = std::make_shared<SharedPicture>(g_);
+      if (!made->make(w, h)) return err = bad, false;
+      out->gpu = std::move(made);
+    }
+    auto& to = static_cast<SharedPicture&>(*out->gpu);
     if (!load(pic_, v, err) || (a && !load(alpha_, a, err))) return false;
     const bool full = v->color_range == AVCOL_RANGE_JPEG;
     const struct {
@@ -365,7 +433,8 @@ class Painter {
     c->UpdateSubresource(cb_.Get(), 0, nullptr, &k, 0, 0);
     ID3D11ShaderResourceView* srv[3] = {pic_.y.Get(), pic_.c.Get(), a ? alpha_.y.Get() : nullptr};
     D3D11_VIEWPORT vp{0, 0, float(w), float(h), 0, 1};
-    c->OMSetRenderTargets(1, rtv_.GetAddressOf(), nullptr);
+    if (to.km->AcquireSync(0, 50) != S_OK) return err = "The picture is still in use.", false;
+    c->OMSetRenderTargets(1, to.rtv.GetAddressOf(), nullptr);
     c->RSSetViewports(1, &vp);
     c->IASetInputLayout(nullptr);
     c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -377,19 +446,11 @@ class Painter {
     c->Draw(3, 0);
     ID3D11ShaderResourceView* none[3] = {};
     c->PSSetShaderResources(0, 3, none);
-    c->CopyResource(stage_.Get(), rt_.Get());
-    D3D11_MAPPED_SUBRESOURCE ms;
-    if (FAILED(c->Map(stage_.Get(), 0, D3D11_MAP_READ, 0, &ms))) return err = "Could not read the picture back.", false;
-    out = pool.acquire(w, h);
+    ID3D11RenderTargetView* noView = nullptr;
+    c->OMSetRenderTargets(1, &noView, nullptr);
+    to.km->ReleaseSync(0);
+    c->Flush();
     out->alpha = out->premul = a != nullptr;
-    const size_t row = size_t(w) * 4;
-    if (ms.RowPitch == row) {
-      std::memcpy(out->px.data(), ms.pData, row * size_t(h));
-    } else {
-      const auto* from = static_cast<const uint8_t*>(ms.pData);
-      for (int y = 0; y < h; y++) std::memcpy(out->px.data() + size_t(y) * row, from + size_t(y) * ms.RowPitch, row);
-    }
-    c->Unmap(stage_.Get(), 0);
     return true;
   }
 
@@ -399,30 +460,6 @@ class Painter {
     ComPtr<ID3D11ShaderResourceView> y, c;
     int w = 0, h = 0;
   };
-
-  bool size(int w, int h) {
-    if (stage_ && w == w_ && h == h_) return true;
-    rt_.Reset();
-    rtv_.Reset();
-    stage_.Reset();
-    D3D11_TEXTURE2D_DESC d{};
-    d.Width = UINT(w);
-    d.Height = UINT(h);
-    d.MipLevels = d.ArraySize = 1;
-    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    d.SampleDesc.Count = 1;
-    d.BindFlags = D3D11_BIND_RENDER_TARGET;
-    if (FAILED(g_->dev->CreateTexture2D(&d, nullptr, &rt_)) ||
-        FAILED(g_->dev->CreateRenderTargetView(rt_.Get(), nullptr, &rtv_)))
-      return false;
-    d.BindFlags = 0;
-    d.Usage = D3D11_USAGE_STAGING;
-    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    if (FAILED(g_->dev->CreateTexture2D(&d, nullptr, &stage_))) return false;
-    w_ = w;
-    h_ = h;
-    return true;
-  }
 
   // Puts the decoder's picture into a texture the shader can read.
   bool load(Planes& p, const AVFrame* f, std::string& err) {
@@ -477,15 +514,12 @@ class Painter {
     return true;
   }
 
-  enc::Gpu* g_ = nullptr;
+  std::shared_ptr<enc::Gpu> g_;
   ComPtr<ID3D11VertexShader> vs_;
   ComPtr<ID3D11PixelShader> ps_;
   ComPtr<ID3D11SamplerState> smp_;
   ComPtr<ID3D11Buffer> cb_;
   Planes pic_, alpha_;
-  ComPtr<ID3D11Texture2D> rt_, stage_;
-  ComPtr<ID3D11RenderTargetView> rtv_;
-  int w_ = 0, h_ = 0;
   std::vector<uint8_t> mem_;
 };
 
@@ -744,7 +778,7 @@ void AvoipInput::decoding() {
     AvFrame f;
     Info i;
   };
-  enc::Gpu gpu;
+  auto gpu = std::make_shared<enc::Gpu>();  // its pictures keep it
   Painter painter;
   Decoder video, alpha;
   std::deque<Pic> vids, alphas;  // waiting for each other
@@ -804,10 +838,9 @@ void AvoipInput::decoding() {
     }
     std::string e;
     if (!ready) {
-      if (!gpu.create(nullptr, e) || !painter.init(gpu, e)) {
+      if (!gpu->create(nullptr, e) || !painter.init(gpu, e)) {
         fail(e);
-        gpu.ctx.Reset();
-        gpu.dev.Reset();
+        gpu = std::make_shared<enc::Gpu>();
         Sleep(1000);
         continue;
       }
@@ -829,7 +862,7 @@ void AvoipInput::decoding() {
     bool& need = u.alpha ? needAlphaKey : needKey;
     if (need && !u.au.keyframe) continue;
     Decoder& dec = u.alpha ? alpha : video;
-    if (!dec.isOpen() && !dec.open(gpu, hardware, e)) {
+    if (!dec.isOpen() && !dec.open(*gpu, hardware, e)) {
       dec.close();
       fail(e);
       if (hardware) useProcessor();

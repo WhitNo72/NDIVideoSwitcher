@@ -295,7 +295,7 @@ void Switcher::startMix(int m) {
   mx.th = std::thread([this, m] { mixLoop(m); });
   if (card >= 0) {
     auto d = std::make_unique<DeckLinkOutput>(
-        card, f, [this, m] { return mixOutput(m); }, mx.audio, [this, m] { signalTick(m); }, cardPreroll);
+        card, f, [this, m] { return mixOutputLive(m); }, mx.audio, [this, m] { signalTick(m); }, cardPreroll);
     if (d->ok()) mx.cardDriven = true;  // this mix now runs on the card's clock
     card_[m] = std::move(d);
   }
@@ -384,7 +384,7 @@ void Switcher::start() {
   }
   // Mixes and the multiview on the screens of this PC
   displays_ = std::make_unique<DisplayManager>(
-      [this](int m0) { return mixOutput(m0); }, [this](int m0) { return mixAudioTap(m0); },
+      [this](int m0) { return mixOutputLive(m0); }, [this](int m0) { return mixAudioTap(m0); },
       "http://127.0.0.1:" + std::to_string(cfg_.webPort) + "/multiview.html",
       (fs::current_path() / "multiview-browser").string(), displaysSaved_, [this] { save(); });
 }
@@ -674,8 +674,23 @@ std::shared_ptr<AudioTap> Switcher::mixAudioTap(int m0) {
 
 FramePtr Switcher::mixOutput(int m0) {
   if (m0 < 0 || m0 >= nMixes) return nullptr;
-  std::lock_guard<std::mutex> l(mixes_[m0].om);
-  return mixes_[m0].out;
+  Mix& mx = mixes_[m0];
+  const auto recent = [&] { return mx.out && Clock::now() - mx.outAt < std::chrono::milliseconds(60); };
+  std::unique_lock<std::mutex> l(mx.om);
+  if (!recent() && mx.run) {
+    mx.ask = true;
+    mx.ocv.wait_for(l, std::chrono::milliseconds(200), recent);
+  }
+  return mx.out;
+}
+
+FramePtr Switcher::mixOutputLive(int m0) {
+  if (m0 < 0 || m0 >= nMixes) return nullptr;
+  Mix& mx = mixes_[m0];
+  std::lock_guard<std::mutex> l(mx.om);
+  const auto now = Clock::now();
+  mx.liveUntil = now + std::chrono::seconds(1);
+  return now - mx.outAt < std::chrono::seconds(1) ? mx.out : nullptr;  // not one from before it was wanted
 }
 
 void Switcher::mixLoop(int m) {
@@ -797,8 +812,19 @@ void Switcher::mixLoop(int m) {
     }
     gp.ftb = ftbL;
 
-    auto out = pool.acquire(W, H);  // recycled buffer; the GPU readback overwrites every pixel
-    if (!gpu_ || !gpu_->render(m, gp, *out, tickNs)) {
+    // Draw only what somebody is using, and copy it to main memory only if it is needed there: EasyAVoIP takes the
+    // mix on the graphics card.
+    const bool ndiOn = snd && snd->watched();
+    bool toMemory = ndiOn || strm || rec || mx.cardDriven;
+    {
+      std::lock_guard<std::mutex> l(mx.om);
+      toMemory = toMemory || mx.ask || now < mx.liveUntil;
+      mx.ask = false;
+    }
+    std::shared_ptr<Frame> out;
+    if (toMemory) out = pool.acquire(W, H);  // recycled buffer; the GPU readback overwrites every pixel
+    const bool draw = toMemory || (gpu_ && gpu_->tapWanted(m));
+    if (draw && (!gpu_ || !gpu_->render(m, gp, out.get(), tickNs)) && out) {
       std::fill(out->px.begin(), out->px.end(), (uint8_t)0);
       for (size_t i = 3; i < bytes; i += 4) out->px[i] = 255;  // black on GPU failure
     }
@@ -914,13 +940,16 @@ void Switcher::mixLoop(int m) {
     }
 
     FramePtr done = std::move(out);
-    if (snd) snd->send(done);
+    if (!done) continue;
+    if (ndiOn) snd->send(done);
     if (strm) strm->pushVideo(done);
     if (rec) rec->pushVideo(done);
     {
       std::lock_guard<std::mutex> l(mx.om);
       mx.out = std::move(done);
+      mx.outAt = Clock::now();
     }
+    mx.ocv.notify_all();
   }
 }
 
@@ -1759,7 +1788,8 @@ std::vector<uint8_t> Switcher::thumb(const std::string& kind, int idx, int width
   }
 
   std::vector<uint8_t> rgb((size_t)tw * th * 3, 0);
-  if (f && f->w > 0 && f->h > 0) {
+  const uint8_t* base = f ? f->pixels() : nullptr;
+  if (base && f->w > 0 && f->h > 0) {
     // letterbox the source into 16:9; each output pixel averages n x n samples (n grows with the shrink
     // factor, up to 4) so fine detail is smoothed instead of aliasing
     const float sa = (float)f->w / f->h, da = (float)tw / th;
@@ -1768,7 +1798,6 @@ std::vector<uint8_t> Switcher::thumb(const std::string& kind, int idx, int width
     const float sx = (float)f->w / dw, sy = (float)f->h / dh;
     const int n = std::clamp((int)std::ceil(std::max(sx, sy)), 1, 4);
     const int div = n * n;
-    const uint8_t* base = f->px.data();
     for (int y = 0; y < dh; y++) {
       for (int x = 0; x < dw; x++) {
         int sb = 0, sg = 0, sr = 0;

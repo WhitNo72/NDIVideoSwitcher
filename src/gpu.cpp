@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <vector>
 
 using Microsoft::WRL::ComPtr;
 
@@ -169,6 +170,14 @@ struct Gpu::Impl {
   ComPtr<ID3D11SamplerState> smp;
   ComPtr<ID3D11Buffer> cb;
   Tex in[kMaxSlots];
+  struct Opened {  // an input's picture that is already on the graphics card (GpuImage)
+    uint64_t uid = 0;
+    ComPtr<ID3D11Texture2D> t;
+    ComPtr<IDXGIKeyedMutex> km;
+    ComPtr<ID3D11ShaderResourceView> srv;  // null: it cannot be used here, so its pixels are
+  };
+  std::vector<Opened> opened[kMaxSlots];
+  std::vector<Opened> held;  // during render(), whatever happens to `opened` meanwhile
   Tex lt[kMaxMixes];  // lower-third bitmap texture of each mix
   ComPtr<ID3D11Texture2D> rt[kMaxMixes], stage[kMaxMixes];
   ComPtr<ID3D11RenderTargetView> rtv[kMaxMixes];
@@ -176,6 +185,7 @@ struct Gpu::Impl {
     std::shared_ptr<GpuTap> to;
     ComPtr<ID3D11Texture2D> t[GpuTap::kPictures];
     ComPtr<IDXGIKeyedMutex> km[GpuTap::kPictures];
+    ComPtr<ID3D11RenderTargetView> rtv[GpuTap::kPictures];
     int w = 0, h = 0;
     bool failed = false;
   } tap[kMaxMixes];
@@ -345,8 +355,10 @@ struct Gpu::Impl {
     for (int i = 0; i < GpuTap::kPictures; i++) {
       t.t[i].Reset();
       t.km[i].Reset();
+      t.rtv[i].Reset();
       ComPtr<IDXGIResource> r;
       if (warp || FAILED(dev->CreateTexture2D(&d, nullptr, &t.t[i])) || FAILED(t.t[i].As(&t.km[i])) ||
+          FAILED(dev->CreateRenderTargetView(t.t[i].Get(), nullptr, &t.rtv[i])) ||
           FAILED(t.t[i].As(&r)) || FAILED(r->GetSharedHandle(&handles[i])))
         return false;
     }
@@ -360,16 +372,22 @@ struct Gpu::Impl {
     return true;
   }
 
-  // Copies the mix just drawn into a texture its tap can read, and sends the work to the graphics card at once.
-  void feedTap(int mix, int64_t tickNs) {
+  bool tapWanted(int mix) {
+    if (mix < 0 || mix >= kMaxMixes) return false;
+    std::lock_guard<std::mutex> lock(m);
+    return tap[mix].to && !tap[mix].failed && tap[mix].to->wanted;
+  }
+
+  // Takes one of the textures the mix's tap can read, to draw into: its number, or -1 for none. End with endTap().
+  int beginTap(int mix) {
     Tap& t = tap[mix];
-    if (!t.to || t.failed || !t.to->wanted) return;
+    if (!t.to || t.failed || !t.to->wanted) return -1;
     if ((t.w != fmt[mix].w || t.h != fmt[mix].h) && !makeTap(t, fmt[mix].w, fmt[mix].h)) {
       t.failed = true;
       std::lock_guard<std::mutex> l(t.to->m_);
       t.to->error_ = warp ? "This PC has no graphics card that EasyAVoIP outputs can use."
                           : "The graphics card could not share the mix's pictures.";
-      return;
+      return -1;
     }
     int i = -1;
     {
@@ -378,29 +396,84 @@ struct Gpu::Impl {
         if (t.to->st_[k] == GpuTap::Free) i = k;
       for (int k = 0; k < GpuTap::kPictures && i < 0; k++)  // a picture nobody took in time
         if (t.to->st_[k] == GpuTap::Ready) i = k;
-      if (i < 0) return;
+      if (i < 0) return -1;
       t.to->st_[i] = GpuTap::Busy;
     }
-    const bool got = t.km[i]->AcquireSync(0, 5) == S_OK;  // WAIT_TIMEOUT is not a failure code: compare with S_OK
-    if (got) {
-      ctx->CopyResource(t.t[i].Get(), rt[mix].Get());
-      t.km[i]->ReleaseSync(0);
-      ctx->Flush();
-    }
-    {
-      std::lock_guard<std::mutex> l(t.to->m_);
-      if (got)
-        for (auto& s : t.to->st_)
-          if (s == GpuTap::Ready) s = GpuTap::Free;  // only the newest counts
-      t.to->st_[i] = got ? GpuTap::Ready : GpuTap::Free;
-      t.to->pic_[i].ns = tickNs;
-    }
-    if (got) t.to->cv_.notify_one();
+    if (t.km[i]->AcquireSync(0, 5) == S_OK) return i;  // WAIT_TIMEOUT is not a failure code: compare with S_OK
+    std::lock_guard<std::mutex> l(t.to->m_);
+    t.to->st_[i] = GpuTap::Free;
+    return -1;
   }
 
-  bool render(int mix, const GpuParams& p, Frame& out, int64_t tickNs) {
+  // Hands the picture over, and sends the work to the graphics card at once.
+  void endTap(int mix, int i, int64_t tickNs) {
+    Tap& t = tap[mix];
+    t.km[i]->ReleaseSync(0);
+    ctx->Flush();
+    {
+      std::lock_guard<std::mutex> l(t.to->m_);
+      for (auto& s : t.to->st_)
+        if (s == GpuTap::Ready) s = GpuTap::Free;  // only the newest counts
+      t.to->st_[i] = GpuTap::Ready;
+      t.to->pic_[i].ns = tickNs;
+    }
+    t.to->cv_.notify_one();
+  }
+
+  // The input's picture on the graphics card, opened here and held until release(); null if it is not there or cannot
+  // be opened.
+  Opened* hold(int slot, const Frame& f) {
+    auto& list = opened[slot - 1];
+    if (!f.gpu) {
+      list.clear();  // another kind of source now
+      return nullptr;
+    }
+    auto it = std::find_if(list.begin(), list.end(), [&](const Opened& o) { return o.uid == f.gpu->uid; });
+    if (it == list.end()) {
+      if (list.size() >= 8) list.erase(list.begin());  // of an earlier source or size
+      Opened o;
+      o.uid = f.gpu->uid;
+      if (warp || FAILED(dev->OpenSharedResource(f.gpu->handle, IID_PPV_ARGS(&o.t))) || FAILED(o.t.As(&o.km)) ||
+          FAILED(dev->CreateShaderResourceView(o.t.Get(), nullptr, &o.srv)))
+        o.srv.Reset();
+      it = list.insert(list.end(), std::move(o));
+    }
+    if (!it->srv) return nullptr;
+    if (std::none_of(held.begin(), held.end(), [&](const Opened& o) { return o.uid == it->uid; })) {
+      if (it->km->AcquireSync(0, 50) != S_OK) return nullptr;
+      held.push_back(*it);
+    }  // else: it is in the mix more than once
+    return &*it;
+  }
+  void release() {
+    for (auto& o : held) o.km->ReleaseSync(0);
+    held.clear();
+  }
+
+  // An input's newest picture as something the shader can read: the texture it came in, or else a copy in `in`.
+  // `mips`: as in ensure().
+  ID3D11ShaderResourceView* texture(int slot, const Frame& f, bool mips = false) {
+    Tex& t = in[slot - 1];
+    if (Opened* o = hold(slot, f)) {
+      if (!mips) return o->srv.Get();
+      if ((!t.t || t.w != f.w || t.h != f.h || !t.mips) && !makeTex(t, f.w, f.h, true)) return nullptr;
+      if (t.id != f.id) {
+        ctx->CopySubresourceRegion(t.t.Get(), 0, 0, 0, 0, o->t.Get(), 0, nullptr);
+        ctx->GenerateMips(t.srv.Get());
+        t.id = f.id;
+      }
+      return t.srv.Get();
+    }
+    return ensure(t, f.w, f.h, f.id, f.pixels(), mips) ? t.srv.Get() : nullptr;
+  }
+
+  bool render(int mix, const GpuParams& p, Frame* out, int64_t tickNs) {
     if (!ok || mix < 0 || mix >= nMixes) return false;
     std::lock_guard<std::mutex> lock(m);
+    struct Release {
+      Impl& i;
+      ~Release() { i.release(); }
+    } releaseInputs{*this};
     const int W = fmt[mix].w, H = fmt[mix].h;
     CB c{};
     ID3D11ShaderResourceView* srv[4] = {nullptr, nullptr, nullptr, nullptr};
@@ -412,7 +485,8 @@ struct Gpu::Impl {
       if (!s.f || s.slot < 1 || s.slot > nSlots) return;
       Tex& t = in[s.slot - 1];
       const bool wantBlur = bg && s.fit == 3 && needsBlur(s.f->w, s.f->h, W, H);
-      if (!ensure(t, s.f->w, s.f->h, s.f->id, s.f->px.data(), wantBlur)) return;
+      ID3D11ShaderResourceView* v = texture(s.slot, *s.f, wantBlur);
+      if (!v) return;
       fitRects(s.f->w, s.f->h, W, H, s.fit, dst, src);
       if (wantBlur && t.mips) {
         float unused[4];
@@ -420,7 +494,7 @@ struct Gpu::Impl {
         *lod = blurLod(s.blur, t.mipCount);
         *blur = 1;
       }
-      srv[ti] = t.srv.Get();
+      srv[ti] = v;
       has = 1;
     };
     bind(p.a, 0, c.aDst, c.aSrc, c.hasA, c.aBg, &c.aLod, &c.aBlur);
@@ -434,13 +508,12 @@ struct Gpu::Impl {
     }
     if (p.ltAlpha > 0.001f) {
       if (p.ltSrc.f && p.ltSrc.slot >= 1 && p.ltSrc.slot <= nSlots) {  // lower third supplied by a video input
-        Tex& t = in[p.ltSrc.slot - 1];
-        if (ensure(t, p.ltSrc.f->w, p.ltSrc.f->h, p.ltSrc.f->id, p.ltSrc.f->px.data())) {
+        if (ID3D11ShaderResourceView* v = texture(p.ltSrc.slot, *p.ltSrc.f)) {
           c.hasLt = 1;
           c.lDst[0] = 0; c.lDst[1] = 0; c.lDst[2] = 1; c.lDst[3] = 1;
           c.ltKeyed = p.ltSrc.f->alpha ? 1 : 0;  // no alpha: the picture is shown opaque
           c.ltPremul = (c.ltKeyed && p.ltSrc.f->premul) ? 1 : 0;
-          srv[3] = t.srv.Get();
+          srv[3] = v;
         }
       } else if (p.lt && ensure(lt[mix], p.lt->w, p.lt->h, p.ltVer, p.lt->px.data())) {
         c.hasLt = 1;
@@ -462,7 +535,10 @@ struct Gpu::Impl {
     ctx->Unmap(cb.Get(), 0);
 
     D3D11_VIEWPORT vp{0.f, 0.f, (float)W, (float)H, 0.f, 1.f};
-    ctx->OMSetRenderTargets(1, rtv[mix].GetAddressOf(), nullptr);
+    const int shared = beginTap(mix);  // drawn straight into a texture the tap can read, if it wants one
+    ID3D11Texture2D* to = shared >= 0 ? tap[mix].t[shared].Get() : rt[mix].Get();
+    ID3D11RenderTargetView* view = shared >= 0 ? tap[mix].rtv[shared].Get() : rtv[mix].Get();
+    ctx->OMSetRenderTargets(1, &view, nullptr);
     ctx->RSSetViewports(1, &vp);
     ctx->IASetInputLayout(nullptr);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -472,15 +548,21 @@ struct Gpu::Impl {
     ctx->PSSetSamplers(0, 1, smp.GetAddressOf());
     ctx->PSSetShaderResources(0, 4, srv);
     ctx->Draw(3, 0);
-    feedTap(mix, tickNs);  // before the read-back below, which waits for the graphics card
+    ID3D11RenderTargetView* noView = nullptr;
+    ID3D11ShaderResourceView* noSrv[4] = {};
+    ctx->OMSetRenderTargets(1, &noView, nullptr);
+    ctx->PSSetShaderResources(0, 4, noSrv);
+    if (out) ctx->CopyResource(stage[mix].Get(), to);
+    release();  // before the read-back below, which waits for the graphics card
+    if (shared >= 0) endTap(mix, shared, tickNs);
+    if (!out) return true;
 
-    ctx->CopyResource(stage[mix].Get(), rt[mix].Get());
     if (FAILED(ctx->Map(stage[mix].Get(), 0, D3D11_MAP_READ, 0, &ms))) return false;
     if (ms.RowPitch == (UINT)W * 4) {
-      std::memcpy(out.px.data(), ms.pData, (size_t)W * H * 4);
+      std::memcpy(out->px.data(), ms.pData, (size_t)W * H * 4);
     } else {
       for (int y = 0; y < H; y++)
-        std::memcpy(out.px.data() + (size_t)y * W * 4, (const uint8_t*)ms.pData + (size_t)y * ms.RowPitch, (size_t)W * 4);
+        std::memcpy(out->px.data() + (size_t)y * W * 4, (const uint8_t*)ms.pData + (size_t)y * ms.RowPitch, (size_t)W * 4);
     }
     ctx->Unmap(stage[mix].Get(), 0);
     return true;
@@ -492,7 +574,8 @@ Gpu::~Gpu() = default;
 bool Gpu::ok() const { return p_ && p_->ok; }
 bool Gpu::setFormat(int mix, const Format& fmt) { return p_->setFormat(mix, fmt); }
 void Gpu::setTap(int mix, std::shared_ptr<GpuTap> tap) { p_->setTap(mix, std::move(tap)); }
-bool Gpu::render(int mix, const GpuParams& p, Frame& out, int64_t tickNs) { return p_->render(mix, p, out, tickNs); }
+bool Gpu::tapWanted(int mix) { return p_->tapWanted(mix); }
+bool Gpu::render(int mix, const GpuParams& p, Frame* out, int64_t tickNs) { return p_->render(mix, p, out, tickNs); }
 
 bool GpuTap::take(Picture& p, int timeoutMs) {
   std::unique_lock<std::mutex> l(m_);

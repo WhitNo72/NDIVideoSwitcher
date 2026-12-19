@@ -75,8 +75,10 @@ class Gpu {
   bool setFormat(int mix, const Format& fmt);
   // Where a mix's pictures also go, before they are read back to main memory; null for nowhere.
   void setTap(int mix, std::shared_ptr<GpuTap> tap);
-  // `out` must already be sized w*h*4. `tickNs` is passed on to the tap. Returns false on failure.
-  bool render(int mix, const GpuParams& p, Frame& out, int64_t tickNs = 0);
+  bool tapWanted(int mix);  // somebody is taking pictures from the mix's tap now
+  // Draws the mix for its tap and, unless `out` is null, reads it back into `out`, which must already be sized w*h*4.
+  // `tickNs` is passed on to the tap. Returns false on failure.
+  bool render(int mix, const GpuParams& p, Frame* out, int64_t tickNs = 0);
 
  private:
   struct Impl;

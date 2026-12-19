@@ -93,7 +93,12 @@ class Switcher {
 
   // JPEG preview, 16:9 with the source letterboxed. kind: pgm|pvw|in. width 64..1280, quality 20..95.
   std::vector<uint8_t> thumb(const std::string& kind, int idx, int width = 320, int quality = 60);
-  FramePtr mixOutput(int mix0);                                  // 0-based
+  // A mix's picture now (0-based), for a preview. A mix nobody is using is not drawn, so this can wait for its next
+  // picture.
+  FramePtr mixOutput(int mix0);
+  // The same for something that shows every picture, such as a screen: the mix is drawn for as long as this is called
+  // again and again. Never waits; null until there is a picture.
+  FramePtr mixOutputLive(int mix0);
   // A copy of a mix's sound (0-based), fed for as long as the caller keeps the returned tap.
   std::shared_ptr<AudioTap> mixAudioTap(int mix0);
 
@@ -196,7 +201,11 @@ class Switcher {
     bool mute = false;
     int delayMs = 0;  // output audio delay
     std::mutex om;
-    FramePtr out;
+    std::condition_variable ocv;  // a new `out`
+    FramePtr out;                 // the newest picture that was read back to main memory
+    Clock::time_point outAt;      // and when
+    bool ask = false;             // somebody waits for one picture
+    Clock::time_point liveUntil;  // somebody wants every picture until then
     std::shared_ptr<NdiSender> sender;  // guarded by sm: NDI output can be switched on and off while the mix runs
     std::shared_ptr<AudioFifo> audio = std::make_shared<AudioFifo>();
     std::mutex tapMu;                           // guards taps

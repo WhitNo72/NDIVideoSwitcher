@@ -18,6 +18,17 @@ EasySwitcher was called **Mini Switcher** before 2.0.0, and the entries below 2.
 | 1.1.0 | 2.0.0 |
 | 1.0.0 | 1.0.0 |
 
+## [2.1.1] - 2026-12-19
+
+### Changed
+
+- **Less delay and less work for the graphics card.** EasyAVoIP inputs stay on the graphics card on their way into a mix, instead of going through main memory, and a mix is drawn only while something uses it: an NDI receiver, an EasyAVoIP receiver, a stream or recording, a DeckLink card, a screen or a preview. Sound and transitions run on regardless. On a laptop with four mixes this halved the work of the graphics card.
+- A mix sends NDI pictures only while an NDI receiver is connected. Receivers get the first one at once, as before.
+
+### Fixed
+
+- EasyAVoIP outputs are sharp: pictures were blended slightly with their neighbours before encoding. Very detailed pictures no longer stop the Intel QuickSync encoder at lower bitrates. Both come with EasyAVOIP 0.1.5, which this version is built with.
+
 ## [2.1.0] - 2026-12-18
 
 ### Added
@@ -212,6 +223,8 @@ First release.
 - Multiview, web interface, REST API and a Bitfocus Companion module.
 - Windows installer built with `package.ps1`.
 
+[2.1.1]: ../../compare/v2.1.0...v2.1.1
+[2.1.0]: ../../compare/v2.0.0...v2.1.0
 [2.0.0]: ../../compare/v1.8.1...v2.0.0
 [1.8.1]: ../../compare/v1.8.0...v1.8.1
 [1.8.0]: ../../compare/v1.7.1...v1.8.0

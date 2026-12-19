@@ -62,6 +62,7 @@ class NdiSender {
   NdiSender(const std::string& name, const Format& fmt);
   ~NdiSender();
   // Video is handed to NDI without a copy (async send); the frame is kept alive until the next send.
+  bool watched();  // a receiver is connected: without one, no pictures are needed
   void send(FramePtr f);
   void sendAudio(const float* l, const float* r, int n);
 

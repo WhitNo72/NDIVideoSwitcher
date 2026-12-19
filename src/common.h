@@ -23,13 +23,26 @@ inline uint64_t nextFrameId() {
   return n++;
 }
 
+// A picture that lives on the graphics card, as a texture the compositor can open (see Gpu::render). It reaches main
+// memory only if something asks for its pixels.
+struct GpuImage {
+  virtual ~GpuImage() = default;
+  void* handle = nullptr;  // shared texture, BGRA, keyed mutex with key 0 on both sides
+  uint64_t uid = 0;        // of the texture, which is used for one frame after another
+  // The pixels of frame `id`, which must be the one in it now; null if they cannot be read. Thread-safe.
+  virtual const uint8_t* pixels(uint64_t id) = 0;
+};
+
 // One video frame, 8-bit BGRA, tightly packed (w*h*4 bytes).
 struct Frame {
   int w = 0, h = 0;
   bool alpha = false;  // the source carried real alpha (NDI BGRA)
   bool premul = false;  // with alpha: the colours are already multiplied by it (EasyAVoIP)
   uint64_t id = 0;     // unique per frame; the GPU texture cache key
-  std::vector<uint8_t> px;
+  std::vector<uint8_t> px;        // empty if the picture is on the graphics card: see pixels()
+  std::shared_ptr<GpuImage> gpu;  // the picture, if it is there
+  // The pixels, read back from the graphics card if need be; null if that fails. Valid as long as the frame is held.
+  const uint8_t* pixels() const { return gpu ? gpu->pixels(id) : px.empty() ? nullptr : px.data(); }
 };
 using FramePtr = std::shared_ptr<const Frame>;
 
@@ -40,7 +53,8 @@ using FramePtr = std::shared_ptr<const Frame>;
 class FramePool {
  public:
   explicit FramePool(size_t maxFrames = 8) : max_(maxFrames) {}
-  std::shared_ptr<Frame> acquire(int w, int h) {
+  // pixels false: for pictures on the graphics card, so px stays empty. The caller fills in `gpu`.
+  std::shared_ptr<Frame> acquire(int w, int h, bool pixels = true) {
     for (auto it = pool_.begin(); it != pool_.end();) {  // drop idle buffers of an old size
       if (it->use_count() == 1 && ((*it)->w != w || (*it)->h != h)) it = pool_.erase(it);
       else ++it;
@@ -56,7 +70,7 @@ class FramePool {
     f->w = w;
     f->h = h;
     f->id = nextFrameId();
-    f->px.resize((size_t)w * h * 4);
+    if (pixels) f->px.resize((size_t)w * h * 4);
     if (pool_.size() < max_) pool_.push_back(f);
     return f;
   }
